@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>BibleTerrain3D — MapLibre 地圖視圖</title>
+<link rel="stylesheet" href="vendor/maplibre/maplibre-gl.css">
+<style>
+  :root{--ink:#e8edf4;--panel:rgba(16,21,28,.82);--line:#2b3542}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:#0c1117;color:var(--ink);
+    font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif}
+  #map{position:fixed;inset:0}
+  .strip{position:fixed;top:8px;left:8px;right:8px;display:flex;flex-wrap:wrap;gap:6px;
+    align-items:center;z-index:6;pointer-events:none}
+  .strip > *{pointer-events:auto}
+  .btn{border:1px solid var(--line);background:var(--panel);color:var(--ink);
+    border-radius:8px;padding:6px 10px;font-size:13px;cursor:pointer;line-height:1.2}
+  .btn[aria-pressed="true"]{background:#2f6b46;border-color:#3f8a5c}
+  .brand{font-size:13px;padding:6px 10px;border:1px solid var(--line);
+    border-radius:8px;background:var(--panel)}
+  .brand a{color:#9ecbff;text-decoration:none}
+  #hud{position:fixed;left:8px;bottom:8px;max-width:min(420px,72vw);z-index:6;
+    border:1px solid var(--line);border-radius:10px;background:var(--panel);
+    padding:9px 11px;font-size:12.5px;line-height:1.5}
+  #hud b{color:#f4d06f}
+  #hud .row{display:flex;justify-content:space-between;gap:10px}
+  #status{position:fixed;right:8px;bottom:8px;z-index:6;font-size:12px;
+    border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:6px 9px}
+  .maplibregl-ctrl-attrib{font-size:11px}
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<div class="strip">
+  <div class="brand"><a href="index.html">← 3D 飛行視圖</a></div>
+  <button class="btn" id="btn-terrain" aria-pressed="true">地形 exaggeration 3</button>
+  <button class="btn" id="btn-hillshade" aria-pressed="true">原生 hillshade</button>
+  <button class="btn" id="btn-relief" aria-pressed="true">color-relief</button>
+  <button class="btn" id="btn-projection" aria-pressed="false">地球投影</button>
+  <button class="btn" id="btn-reset">回到黑門山</button>
+</div>
+
+<div id="hud">
+  <div class="row"><span>點：</span><b id="hud-site">黑門山 Hermon</b></div>
+  <div class="row"><span>地圖 queryTerrainElevation()</span><b id="hud-elev">—</b></div>
+  <div class="row"><span>本 repo terrarium tile 直接解碼</span><b id="hud-truth">—</b></div>
+  <div class="row"><span>海拔差</span><b id="hud-diff">—</b></div>
+  <div class="row"><span>發布值（OSM）</span><b id="hud-ref">—</b></div>
+</div>
+
+<div id="status">地圖：<span id="state">初始化…</span></div>
+
+<script type="module">
+import {state} from './map.js';
+window.__mlview = state;
+// boot() auto-starts inside map.js; any rejection lands in state.errors
+</script>
+</body>
+</html>

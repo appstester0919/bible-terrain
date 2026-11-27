@@ -82,8 +82,11 @@ run "8/10  Hong Kong overlay frame  (tools/israel3d_hk_overlay.py)" \
 run "9/10  alignment diagnostic  (tools/israel3d_align_check.py)" \
   "$PY" -u tools/israel3d_align_check.py
 
-run "10/10 site marker audit  (tools/israel3d_site_audit.py)" \
+run "10/11 site marker audit  (tools/israel3d_site_audit.py)" \
   "$PY" -u tools/israel3d_site_audit.py
+
+run "11/11 MapLibre map-view assets  (tools/israel3d_maplibre_assets.py)" \
+  "$PY" -u tools/israel3d_maplibre_assets.py
 
 echo ""
 echo "BUILD_OK"

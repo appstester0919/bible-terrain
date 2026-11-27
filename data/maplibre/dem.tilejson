@@ -1,0 +1,18 @@
+{
+ "bounds": [
+  34.453125,
+  31.052933985705145,
+  36.2109375,
+  33.7243396617476
+ ],
+ "description": "z10 terrarium-encoded SRTM-derived DEM tiles, x 610..614 y 410..418. decode = (R*256 + G + B/256) - 32768",
+ "encoding": "terrarium",
+ "maxzoom": 10,
+ "minzoom": 10,
+ "name": "BibleTerrain3D DEM (terrarium)",
+ "scheme": "tms",
+ "tilejson": "2.2.0",
+ "tiles": [
+  "data/tiles/{x}_{y}.png"
+ ]
+}

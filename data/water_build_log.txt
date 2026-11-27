@@ -1,4 +1,4 @@
-=== israel3d water builder v12  2026-11-25 19:19:45 ===
+=== israel3d water builder v12  2026-11-27 15:01:41 ===
   vector bbox from geo.json: s 31.0529 w 34.4531 n 33.7243 e 36.2109
 grid 1280x2304  MPP(equatorial) 152.874 m/px  lat 31.0541..33.7243  cos^2 0.6918..0.7339
 1 px = 0.02337 km2 projected, 0.01666 km2 true ground (at mid-lat)

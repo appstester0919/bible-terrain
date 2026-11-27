@@ -25,12 +25,13 @@ cd "$REPO"
 
 SUITES=("${@:-all}")
 if [ "${SUITES[0]}" = "all" ]; then
-  SUITES=(landscape hermon gyro)
+  SUITES=(landscape hermon gyro maplibre)
 fi
 
 PORT_LANDSCAPE=9334
 PORT_HERMON=9335
 PORT_GYRO=9336
+PORT_MAPLIBRE=9337
 
 SERVER_PORT=8765
 STARTED_SERVER=""
@@ -127,8 +128,11 @@ for suite in "${SUITES[@]}"; do
     gyro)
       run_suite gyro "$PORT_GYRO" /tmp/chrome-israel3d-gyro \
         verify_gyro_position_fixed.js ;;
+    maplibre)
+      run_suite maplibre "$PORT_MAPLIBRE" /tmp/chrome-israel3d-maplibre \
+        verify_maplibre_view.js ;;
     *)
-      echo "unknown suite: $suite (landscape | hermon | gyro | all)"
+      echo "unknown suite: $suite (landscape | hermon | gyro | maplibre | all)"
       exit 2 ;;
   esac
 done

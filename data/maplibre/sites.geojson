@@ -1,0 +1,277 @@
+{
+ "features": [
+  {
+   "geometry": {
+    "coordinates": [
+     35.2137,
+     31.7683
+    ],
+    "type": "Point"
+   },
+   "properties": {
+    "en": "Jerusalem",
+    "id": "jerusalem",
+    "label": "耶路撒冷",
+    "note": "聖殿與大衛城",
+    "ref_elev_m": null
+   },
+   "type": "Feature"
+  },
+  {
+   "geometry": {
+    "coordinates": [
+     34.7806,
+     32.0809
+    ],
+    "type": "Point"
+   },
+   "properties": {
+    "en": "Tel Aviv",
+    "id": "telaviv",
+    "label": "特拉維夫",
+    "note": "地中海海岸",
+    "ref_elev_m": null
+   },
+   "type": "Feature"
+  },
+  {
+   "geometry": {
+    "coordinates": [
+     34.9888,
+     32.7955
+    ],
+    "type": "Point"
+   },
+   "properties": {
+    "en": "Haifa",
+    "id": "haifa",
+    "label": "海法",
+    "note": "迦密山",
+    "ref_elev_m": null
+   },
+   "type": "Feature"
+  },
+  {
+   "geometry": {
+    "coordinates": [
+     35.2973,
+     32.702
+    ],
+    "type": "Point"
+   },
+   "properties": {
+    "en": "Nazareth",
+    "id": "nazareth",
+    "label": "拿撒勒",
+    "note": "耶穌成長之地",
+    "ref_elev_m": null
+   },
+   "type": "Feature"
+  },
+  {
+   "geometry": {
+    "coordinates": [
+     35.57553,
+     32.88083
+    ],
+    "type": "Point"
+   },
+   "properties": {
+    "en": "Capernaum",
+    "id": "capernaum",
+    "label": "迦百農",
+    "note": "加利利海邊",
+    "ref_elev_m": -207
+   },
+   "type": "Feature"
+  },
+  {
+   "geometry": {
+    "coordinates": [
+     35.2024,
+     31.7054
+    ],
+    "type": "Point"
+   },
+   "properties": {
+    "en": "Bethlehem",
+    "id": "bethlehem",
+    "label": "伯利恒",
+    "note": "耶穌降生之地",
+    "ref_elev_m": null
+   },
+   "type": "Feature"
+  },
+  {
+   "geometry": {
+    "coordinates": [
+     35.4533,
+     31.8618
+    ],
+    "type": "Point"
+   },
+   "properties": {
+    "en": "Jericho",
+    "id": "jericho",
+    "label": "耶利哥",
+    "note": "進入迦南",
+    "ref_elev_m": null
+   },
+   "type": "Feature"
+  },
+  {
+   "geometry": {
+    "coordinates": [
+     35.0995,
+     31.5326
+    ],
+    "type": "Point"
+   },
+   "properties": {
+    "en": "Hebron",
+    "id": "hebron",
+    "label": "希伯崙",
+    "note": "亞伯拉罕之墓",
+    "ref_elev_m": null
+   },
+   "type": "Feature"
+  },
+  {
+   "geometry": {
+    "coordinates": [
+     35.2006,
+     31.9306
+    ],
+    "type": "Point"
+   },
+   "properties": {
+    "en": "Bethel",
+    "id": "bethel",
+    "label": "伯特利",
+    "note": "雅各夢見天梯",
+    "ref_elev_m": null
+   },
+   "type": "Feature"
+  },
+  {
+   "geometry": {
+    "coordinates": [
+     35.1914,
+     32.2756
+    ],
+    "type": "Point"
+   },
+   "properties": {
+    "en": "Samaria",
+    "id": "samaria",
+    "label": "撒瑪利亞",
+    "note": "北國首都",
+    "ref_elev_m": null
+   },
+   "type": "Feature"
+  },
+  {
+   "geometry": {
+    "coordinates": [
+     35.4477,
+     32.5847
+    ],
+    "type": "Point"
+   },
+   "properties": {
+    "en": "Megiddo",
+    "id": "megiddo",
+    "label": "米吉多",
+    "note": "哈米吉多頓",
+    "ref_elev_m": null
+   },
+   "type": "Feature"
+  },
+  {
+   "geometry": {
+    "coordinates": [
+     34.7915,
+     31.253
+    ],
+    "type": "Point"
+   },
+   "properties": {
+    "en": "Beersheba",
+    "id": "beerseba",
+    "label": "別是巴",
+    "note": "亞伯拉罕立約",
+    "ref_elev_m": null
+   },
+   "type": "Feature"
+  },
+  {
+   "geometry": {
+    "coordinates": [
+     35.3915,
+     31.3278
+    ],
+    "type": "Point"
+   },
+   "properties": {
+    "en": "Masada",
+    "id": "masada",
+    "label": "馬撒大",
+    "note": "死海崖堡",
+    "ref_elev_m": null
+   },
+   "type": "Feature"
+  },
+  {
+   "geometry": {
+    "coordinates": [
+     35.45861,
+     31.74083
+    ],
+    "type": "Point"
+   },
+   "properties": {
+    "en": "Qumran",
+    "id": "qumran",
+    "label": "昆蘭",
+    "note": "死海古卷",
+    "ref_elev_m": -345
+   },
+   "type": "Feature"
+  },
+  {
+   "geometry": {
+    "coordinates": [
+     35.5548,
+     32.7922
+    ],
+    "type": "Point"
+   },
+   "properties": {
+    "en": "Tiberias",
+    "id": "tiberias",
+    "label": "提比哩亞",
+    "note": "加利利湖西岸",
+    "ref_elev_m": -205
+   },
+   "type": "Feature"
+  },
+  {
+   "geometry": {
+    "coordinates": [
+     35.85645,
+     33.41687
+    ],
+    "type": "Point"
+   },
+   "properties": {
+    "en": "Mount Hermon",
+    "id": "hermon",
+    "label": "黑門山",
+    "note": "黑門山頂",
+    "ref_elev_m": 2814
+   },
+   "type": "Feature"
+  }
+ ],
+ "type": "FeatureCollection"
+}

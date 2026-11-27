@@ -1,0 +1,175 @@
+{
+ "layers": [
+  {
+   "id": "bg",
+   "paint": {
+    "background-color": "#123a5c"
+   },
+   "type": "background"
+  },
+  {
+   "id": "relief",
+   "paint": {
+    "color-relief-color": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "elevation"
+     ],
+     -1985.5,
+     "#123a5c",
+     171.6,
+     "#1f6f4a",
+     890.6,
+     "#4f8f4a",
+     1609.6,
+     "#9aa63f",
+     2089.0,
+     "#c2a06a",
+     2568.3,
+     "#e8dcc8",
+     2808.0,
+     "#ffffff"
+    ],
+    "color-relief-opacity": 0.92
+   },
+   "source": "dem",
+   "type": "color-relief"
+  },
+  {
+   "id": "hillshade",
+   "paint": {
+    "hillshade-accent-color": "#6b7280",
+    "hillshade-exaggeration": 0.5,
+    "hillshade-highlight-color": "#ffffff",
+    "hillshade-method": "multidirectional",
+    "hillshade-shadow-color": "#1b2430"
+   },
+   "source": "dem",
+   "type": "hillshade"
+  },
+  {
+   "id": "rivers-line",
+   "paint": {
+    "line-color": "#4aa3df",
+    "line-opacity": 0.9,
+    "line-width": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "zoom"
+     ],
+     8,
+     [
+      "max",
+      0.6,
+      [
+       "get",
+       "width_m"
+      ]
+     ],
+     12,
+     [
+      "max",
+      1.4,
+      [
+       "*",
+       [
+        "get",
+        "width_m"
+       ],
+       2
+      ]
+     ]
+    ]
+   },
+   "source": "rivers",
+   "type": "line"
+  },
+  {
+   "id": "sites-circle",
+   "paint": {
+    "circle-color": "#f4d06f",
+    "circle-radius": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "zoom"
+     ],
+     8,
+     3,
+     12,
+     6
+    ],
+    "circle-stroke-color": "#2b2b2b",
+    "circle-stroke-width": 1.5
+   },
+   "source": "sites",
+   "type": "circle"
+  },
+  {
+   "id": "sites-label",
+   "layout": {
+    "text-anchor": "top",
+    "text-field": [
+     "get",
+     "label"
+    ],
+    "text-offset": [
+     0,
+     1.2
+    ],
+    "text-optional": true,
+    "text-size": 12
+   },
+   "paint": {
+    "text-color": "#ffffff",
+    "text-halo-color": "#10151c",
+    "text-halo-width": 1.4
+   },
+   "source": "sites",
+   "type": "symbol"
+  }
+ ],
+ "name": "BibleTerrain3D MapLibre view",
+ "projection": {
+  "type": "mercator"
+ },
+ "sources": {
+  "dem": {
+   "bounds": [
+    34.453125,
+    31.052933985705145,
+    36.2109375,
+    33.7243396617476
+   ],
+   "encoding": "terrarium",
+   "maxzoom": 10,
+   "minzoom": 10,
+   "tileSize": 256,
+   "tiles": [
+    "data/tiles/{x}_{y}.png"
+   ],
+   "type": "raster-dem"
+  },
+  "rivers": {
+   "data": "data/maplibre/rivers.geojson",
+   "type": "geojson"
+  },
+  "sites": {
+   "data": "data/maplibre/sites.geojson",
+   "type": "geojson"
+  }
+ },
+ "terrain": {
+  "exaggeration": 3,
+  "source": "dem"
+ },
+ "version": 8
+}

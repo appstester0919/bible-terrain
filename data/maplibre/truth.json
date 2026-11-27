@@ -1,0 +1,33 @@
+{
+ "bbox": {
+  "lat_max": 33.7243396617476,
+  "lat_min": 31.052933985705145,
+  "lon_max": 36.2109375,
+  "lon_min": 34.453125
+ },
+ "decode_formula": "(R*256 + G + B/256) - 32768 (applies to the source tiles)",
+ "dem_max_m": 2808.0,
+ "dem_min_m": -1985.51171875,
+ "encoding": "terrarium",
+ "hermon": {
+  "id": "hermon",
+  "lat": 33.41687,
+  "lon": 35.85645,
+  "ref_elev_m": 2814,
+  "tile_x": 613,
+  "tile_y": 411
+ },
+ "river_count_source": 159,
+ "river_feature_count": 159,
+ "site_count": 16,
+ "terrain_exaggeration": 3,
+ "tile_size": 256,
+ "tiles": {
+  "count": 45,
+  "x0": 610,
+  "x1": 614,
+  "y0": 410,
+  "y1": 418
+ },
+ "z": 10
+}
