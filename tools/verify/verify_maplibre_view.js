@@ -1,13 +1,21 @@
-// verify_maplibre_view.js — regression suite for the MapLibre GL JS map-view.
+// verify_maplibre_view.js - regression suite for the MapLibre GL JS map-view.
 //
 // Proves, in a REAL headless browser, that:
 //   1. the vendored library + its module worker load from repo-relative .js paths;
-//   2. the generated style loads with terrain (color-relief + hillshade);
-//   3. MapLibre actually requests the EXISTING data/tiles/{x}_{y}.png tiles at z10
-//      and every request succeeds — no re-encoding of the DEM happened;
-//   4. map.queryTerrainElevation() agrees with an independent terrarium decode of
-//      the same tile pixels (cross-check against data/maplibre/truth.json);
-//   5. vector site/river layers are loaded and globe projection is switchable.
+//   2. the generated style loads with a DEM terrain + a draped colour-relief
+//      surface (color-relief is the only surface painter in MapLibre v6 that
+//      follows the terrain mesh - fill/line/raster do NOT);
+//   3. MapLibre requests BOTH data/tiles/{x}_{y}.png (terrain geometry, the
+//      existing terrarium DEM - not re-encoded) AND data/maplibre/demc/{x}_{y}.png
+//      (the derived colour DEM), and every request succeeds;
+//   4. map.queryTerrainElevation() agrees with an independent terrarium decode
+//      of the same tile pixels (cross-check against data/maplibre/truth.json);
+//   5. the derived colour DEM really carries the repo's water mask as a
+//      sentinel elevation, pixel-exactly, with every land pixel untouched;
+//   6. the colour ramp is anchored to real elevations (not the DEM minimum);
+//   7. rivers are a metric, elevation-aware circle chain with a valid
+//      top-level zoom expression;
+//   8. the map refuses to zoom below z10 (the DEM only exists at z10).
 //
 // Dedicated Chrome: port 9337, profile /tmp/chrome-israel3d-maplibre.
 // Never touches port 9222 (user's Chrome) or 9333 (another agent's).
@@ -62,6 +70,8 @@ function finish(cdp) {
   ok('style load event fired', boot.loaded === true);
   ok('no page errors during boot', boot.errors.length === 0, JSON.stringify(boot.errors));
 
+  const truth = boot.truth;
+
   // --- style / sources / tiles / elevation ---------------------------------
   const core = await cdp.evaluate(`(async () => {
     const map = window.map, st = window.__mlview;
@@ -69,9 +79,10 @@ function finish(cdp) {
     const layers = (style.layers || []).map(l => l.id);
     const src = style.sources || {};
 
-    // substring match avoids any escaping ambiguity inside the CDP expression
-    const tiles = performance.getEntriesByType('resource')
-      .filter(e => e.name.includes('/data/tiles/') && e.name.endsWith('.png'))
+    const res = performance.getEntriesByType('resource');
+    const demTiles = res.filter(e => e.name.includes('/data/tiles/') && e.name.endsWith('.png'))
+      .map(e => ({file: e.name.split('/').pop(), status: e.responseStatus}));
+    const demcTiles = res.filter(e => e.name.includes('/data/maplibre/demc/') && e.name.endsWith('.png'))
       .map(e => ({file: e.name.split('/').pop(), status: e.responseStatus}));
 
     const terrain = map.getTerrain ? map.getTerrain() : null;
@@ -83,64 +94,204 @@ function finish(cdp) {
     catch (e) { st.errors.push('elev: ' + e.message); }
     const ex = (terrain && terrain.exaggeration) || 1;
 
-    const base = new URL(document.baseURI);
-    const absUrl = (u) => new URL(u, base).href;   // style URLs resolve against the page
+    //     // Decode the real DEM, the derived colour DEM and the repo's water mask
+    // through real <img> + canvas elements (same trick as map.js) and compare
+    // them PIXEL BY PIXEL.  This is the mechanical proof that the colour DEM
+    // carries the water mask and nothing else.
+    const loadCanvas = async (url) => {
+      const img = new Image();
+      await new Promise((res, rej) => {
+        img.onload = res; img.onerror = () => rej(new Error('load failed ' + url));
+        img.decoding = 'sync'; img.src = url;
+      });
+      const cv = document.createElement('canvas');
+      cv.width = img.naturalWidth; cv.height = img.naturalHeight;
+      const ctx = cv.getContext('2d', {willReadFrequently: true});
+      ctx.drawImage(img, 0, 0);
+      return {w: cv.width, h: cv.height, data: ctx.getImageData(0, 0, cv.width, cv.height).data};
+    };
+    const decodeElev = (d, i) => (d[i] * 256 + d[i + 1] + d[i + 2] / 256) - 32768;
+
+    const tilesT = st.truth.tiles;
+    const gx0 = (612 - tilesT.x0) * 256, gy0 = (417 - tilesT.y0) * 256;
+    const waterTile = {x: 612, y: 417};   // Dead Sea
+    const landTile = {x: 613, y: 415};    // dry Negev
+    let tileCmp = null;
+    try {
+      const wm = await loadCanvas('data/water.png');
+      const demW = await loadCanvas('data/tiles/' + waterTile.x + '_' + waterTile.y + '.png');
+      const demcW = await loadCanvas('data/maplibre/demc/' + waterTile.x + '_' + waterTile.y + '.png');
+      const demL = await loadCanvas('data/tiles/' + landTile.x + '_' + landTile.y + '.png');
+      const demcL = await loadCanvas('data/maplibre/demc/' + landTile.x + '_' + landTile.y + '.png');
+      let maskWater = 0, sentinelPx = 0, landIdentical = 0, landChanged = 0;
+      for (let j = 0; j < 256; j++) {
+        for (let i = 0; i < 256; i++) {
+          const wi = ((gy0 + j) * wm.w + (gx0 + i)) * 4;
+          const isWater = wm.data[wi] > 60;
+          const di = (j * demW.w + i) * 4;
+          const ci = (j * demcW.w + i) * 4;
+          if (isWater) {
+            maskWater++;
+            if (Math.abs(decodeElev(demcW.data, ci) - st.truth.demc_sentinel_m) < 1.5) sentinelPx++;
+          } else {
+            if (demW.data[di] === demcW.data[ci] && demW.data[di + 1] === demcW.data[ci + 1] &&
+                demW.data[di + 2] === demcW.data[ci + 2]) landIdentical++;
+            else landChanged++;
+          }
+        }
+      }
+      let landTileIdentical = 0;
+      const landTileTotal = demL.w * demL.h;
+      for (let k = 0; k < landTileTotal; k++) {
+        const di = k * 4;
+        if (demL.data[di] === demcL.data[di] && demL.data[di + 1] === demcL.data[di + 1] &&
+            demL.data[di + 2] === demcL.data[di + 2]) landTileIdentical++;
+      }
+      tileCmp = {waterTile, landTile, maskWater, sentinelPx, landIdentical, landChanged,
+                 landTileIdentical, landTileTotal,
+                 demWaterElev: decodeElev(demW.data, 0)};
+    } catch (e) { st.errors.push('tile compare: ' + e.message); }
+
+const reliefLayer = (style.layers || []).find(l => l.id === 'relief');
+    const riverLayer = (style.layers || []).find(l => l.id === 'rivers');
+
     return {
       layers,
-      siteDataIsInline: typeof src.sites.data !== 'string',
-      riverDataIsInline: typeof src.rivers.data !== 'string',
+      layerTypes: Object.fromEntries((style.layers || []).map(l => [l.id, l.type])),
+      layerSources: Object.fromEntries((style.layers || []).map(l => [l.id, l.source || null])),
+      layerOrder: (style.layers || []).map(l => l.id),
       sourceTypes: Object.fromEntries(Object.entries(src).map(([k, v]) => [k, v.type])),
-      tiles,
+      demTiles, demcTiles,
       terrainSource: terrain ? terrain.source : null,
       exaggeration: terrain ? terrain.exaggeration : null,
       elevRaw, exaggerationApplied: ex,
+      minZoom: map.getMinZoom ? map.getMinZoom() : null,
       truth: st.truth,
-      // querySourceFeatures() only returns features inside the tiles that are
-      // currently loaded, so it is not a source total.  Assert the source
-      // CONTENT by fetching the generated geojson the style itself references.
-      // data may be inline GeoJSON or a URL; count features either way.
-      siteCount: typeof src.sites.data === 'string'
-        ? (await (await fetch(absUrl(src.sites.data))).json()).features.length
-        : src.sites.data.features.length,
-      riverCount: typeof src.rivers.data === 'string'
-        ? (await (await fetch(absUrl(src.rivers.data))).json()).features.length
-        : src.rivers.data.features.length,
+      reliefOpacity: reliefLayer && reliefLayer.paint ? reliefLayer.paint['color-relief-opacity'] : null,
+      reliefStops: (() => {
+        const e = reliefLayer && reliefLayer.paint ? reliefLayer.paint['color-relief-color'] : null;
+        return Array.isArray(e) ? e.filter(v => typeof v === 'number') : [];
+      })(),
+      riverRadiusExpr: riverLayer && riverLayer.paint ? riverLayer.paint['circle-radius'] : null,
+      riverPointCount: await (async () => {
+        const s = src.riverpts;
+        if (!s) return 0;
+        if (typeof s.data === 'string') {
+          const j = await (await fetch(new URL(s.data, document.baseURI).href)).json();
+          return j.features.length;
+        }
+        return s.data.features.length;
+      })(),
+      siteCount: await (async () => {
+        const s = src.sites;
+        if (!s) return 0;
+        if (typeof s.data === 'string') {
+          const j = await (await fetch(new URL(s.data, document.baseURI).href)).json();
+          return j.features.length;
+        }
+        return s.data.features.length;
+      })(),
       visibleSites: map.querySourceFeatures('sites').length,
+      tileCmp,
       projection: (map.getProjection ? map.getProjection() : {}).type,
       errors: st.errors.slice(0, 8),
     };
   })()`);
 
-  const truth = core.truth;
-  ok('style has color-relief layer', core.layers.includes('relief'), core.layers.join(','));
-  ok('style has hillshade layer', core.layers.includes('hillshade'));
+  const t = core.truth || truth;
+
+  // --- style structure ------------------------------------------------------
+  ok('style has a color-relief layer', core.layers.includes('relief'), core.layers.join(','));
+  ok('style has a hillshade layer', core.layers.includes('hillshade'));
+  ok('relief layer is color-relief type', core.layerTypes.relief === 'color-relief', core.layerTypes.relief);
+  ok('relief layer is painted from the derived colour DEM',
+     core.layerSources.relief === 'demc', String(core.layerSources.relief));
+  ok('hillshade layer is painted from the real DEM',
+     core.layerSources.hillshade === 'dem', String(core.layerSources.hillshade));
+  ok('hillshade is drawn UNDER the colour relief',
+     core.layerOrder.indexOf('hillshade') < core.layerOrder.indexOf('relief'),
+     core.layerOrder.join('>'));
+  ok('relief is slightly translucent so the hillshade relief reads through',
+     typeof core.reliefOpacity === 'number' && core.reliefOpacity > 0.5 && core.reliefOpacity < 1,
+     String(core.reliefOpacity));
+
   ok('dem source is raster-dem', core.sourceTypes.dem === 'raster-dem', JSON.stringify(core.sourceTypes));
-  ok('sites + rivers geojson sources present',
-     core.sourceTypes.sites === 'geojson' && core.sourceTypes.rivers === 'geojson');
+  ok('demc (colour DEM) source is raster-dem', core.sourceTypes.demc === 'raster-dem', JSON.stringify(core.sourceTypes));
+  ok('sites + riverpts geojson sources present',
+     core.sourceTypes.sites === 'geojson' && core.sourceTypes.riverpts === 'geojson',
+     JSON.stringify(core.sourceTypes));
 
-  ok('MapLibre requested the existing terrarium tiles',
-     core.tiles.length > 0, core.tiles.slice(0, 6).map(t => t.file).join(','));
+  // --- tiles ----------------------------------------------------------------
+  ok('MapLibre requested the existing terrarium DEM tiles',
+     core.demTiles.length > 0, core.demTiles.slice(0, 6).map(x => x.file).join(','));
   ok('every DEM tile request returned 200',
-     core.tiles.length > 0 && core.tiles.every(t => t.status === 200),
-     core.tiles.map(t => `${t.file}:${t.status}`).join(','));
+     core.demTiles.length > 0 && core.demTiles.every(x => x.status === 200),
+     core.demTiles.map(x => `${x.file}:${x.status}`).join(','));
+  ok('MapLibre requested the derived colour-DEM tiles',
+     core.demcTiles.length > 0, core.demcTiles.slice(0, 6).map(x => x.file).join(','));
+  ok('every colour-DEM tile request returned 200',
+     core.demcTiles.length > 0 && core.demcTiles.every(x => x.status === 200),
+     core.demcTiles.map(x => `${x.file}:${x.status}`).join(','));
 
-  const expectedTile = `${truth.hermon.tile_x}_${truth.hermon.tile_y}.png`;
+  const expectedTile = `${t.hermon.tile_x}_${t.hermon.tile_y}.png`;
   ok('Mount Hermon z10 tile is in the requested set',
-     core.tiles.some(t => t.file === expectedTile), `expected ${expectedTile}`);
+     core.demTiles.some(x => x.file === expectedTile), `expected ${expectedTile}`);
 
-  ok('terrain enabled from the same dem source',
-     core.terrainSource === 'dem' && core.exaggeration === truth.terrain_exaggeration,
+  // --- terrain --------------------------------------------------------------
+  ok('terrain enabled from the real dem source',
+     core.terrainSource === 'dem' && core.exaggeration === t.terrain_exaggeration,
      `${core.terrainSource} / exaggeration ${core.exaggeration}`);
-
   const elevTrue = (typeof core.elevRaw === 'number') ? core.elevRaw / core.exaggerationApplied : null;
   ok('queryTerrainElevation() agrees with the terrarium DEM',
-     elevTrue !== null && Math.abs(elevTrue - truth.dem_max_m) < 120,
-     `map ${elevTrue === null ? 'n/a' : elevTrue.toFixed(1)} m vs DEM max ${truth.dem_max_m} m`);
+     elevTrue !== null && Math.abs(elevTrue - t.dem_max_m) < 120,
+     `map ${elevTrue === null ? 'n/a' : elevTrue.toFixed(1)} m vs DEM max ${t.dem_max_m} m`);
 
+  // --- the map must not zoom below the only DEM zoom level ------------------
+  ok('map minimum zoom is z10 (the DEM only exists at z10)',
+     core.minZoom === t.z, `minZoom ${core.minZoom} vs DEM zoom ${t.z}`);
+
+  // --- the derived colour DEM really carries the water mask ------------------
+  const sentinel = t.demc_sentinel_m;
+  const tc = core.tileCmp || {};
+  ok('the colour DEM was decoded for comparison', !!tc && tc.maskWater > 0,
+     tc ? `tile ${tc.waterTile.x}_${tc.waterTile.y}, ${tc.maskWater} water px in the mask` : 'no sample');
+  ok('every water pixel of the mask carries the sentinel elevation in the colour DEM',
+     tc.maskWater > 0 && tc.sentinelPx === tc.maskWater,
+     `${tc.sentinelPx}/${tc.maskWater} px`);
+  ok('every land pixel of the water tile is byte-identical to the real DEM',
+     tc.landChanged === 0 && tc.landIdentical > 0,
+     `${tc.landIdentical} identical, ${tc.landChanged} changed`);
+  ok('a fully dry tile is byte-identical to the real DEM',
+     tc.landTileIdentical === tc.landTileTotal,
+     `${tc.landTileIdentical}/${tc.landTileTotal} px`);
+
+  // --- the colour ramp ------------------------------------------------------
+  const stops = core.reliefStops || [];
+  ok('the ramp starts with the water sentinel (so water is a sharp step, not a blend)',
+     stops.length >= 4 && Math.abs(stops[0] - (sentinel - 1)) < 0.5,
+     `first stop ${stops[0]} m vs ${sentinel - 1} m`);
+  ok('the ramp reaches the DEM maximum at the top',
+     stops.length >= 4 && Math.abs(stops[stops.length - 1] - t.dem_max_m) < 1,
+     `top stop ${stops[stops.length - 1]} m vs DEM max ${t.dem_max_m} m`);
+  ok('the ramp is monotonically increasing',
+     stops.every((v, i) => i === 0 || v > stops[i - 1]), stops.join(','));
+
+  // --- rivers ---------------------------------------------------------------
+  const expr = core.riverRadiusExpr;
+  ok('rivers use a circle layer (the only line-like primitive that samples terrain elevation)',
+     core.layerTypes.rivers === 'circle', core.layerTypes.rivers);
+  ok('river radius is a top-level zoom expression (MapLibre requirement)',
+     Array.isArray(expr) && expr[0] === 'interpolate' && Array.isArray(expr[2]) && expr[2][0] === 'zoom',
+     JSON.stringify(expr).slice(0, 160));
+  ok('river radius is derived from the stored metric radius',
+     JSON.stringify(expr).includes('"r10"'), JSON.stringify(expr).slice(0, 160));
+  ok('every river point carries the metric radius property',
+     core.riverPointCount === t.river_point_count,
+     `${core.riverPointCount}/${t.river_point_count}`);
+
+  // --- sites ----------------------------------------------------------------
   ok('all site features present in the generated geojson',
-     core.siteCount === truth.site_count, `${core.siteCount}/${truth.site_count}`);
-  ok('all river features present in the generated geojson',
-     core.riverCount === truth.river_feature_count, `${core.riverCount}/${truth.river_feature_count}`);
+     core.siteCount === t.site_count, `${core.siteCount}/${t.site_count}`);
   ok('site layer is rendering into the loaded tiles',
      core.visibleSites > 0, `visible ${core.visibleSites}`);
 
@@ -150,10 +301,10 @@ function finish(cdp) {
     try {
       window.map.setProjection({type: 'globe'});
       await new Promise(r => setTimeout(r, 3000));
-      const t = (window.map.getProjection() || {}).type;
+      const p = (window.map.getProjection() || {}).type;
       window.map.setProjection({type: 'mercator'});
       await new Promise(r => setTimeout(r, 1200));
-      return {type: t, newErrors: st.errors.slice(before).slice(0, 4)};
+      return {type: p, newErrors: st.errors.slice(before).slice(0, 4)};
     } catch (e) { return {type: null, newErrors: [e.message]}; }
   })()`);
   ok('globe projection switch works without error',

@@ -8,6 +8,18 @@
    "type": "background"
   },
   {
+   "id": "hillshade",
+   "paint": {
+    "hillshade-accent-color": "#6b7280",
+    "hillshade-exaggeration": 0.35,
+    "hillshade-highlight-color": "#ffffff",
+    "hillshade-method": "multidirectional",
+    "hillshade-shadow-color": "#1b2430"
+   },
+   "source": "dem",
+   "type": "hillshade"
+  },
+  {
    "id": "relief",
    "paint": {
     "color-relief-color": [
@@ -18,77 +30,72 @@
      [
       "elevation"
      ],
+     -3001.0,
+     "#2f6f9f",
+     -2999.0,
+     "#2f6f9f",
      -1985.5,
-     "#123a5c",
-     171.6,
-     "#1f6f4a",
-     890.6,
-     "#4f8f4a",
-     1609.6,
-     "#9aa63f",
-     2089.0,
-     "#c2a06a",
-     2568.3,
-     "#e8dcc8",
+     "#2f4a3a",
+     -420.0,
+     "#3f5f4a",
+     0.0,
+     "#5d7f52",
+     200.0,
+     "#6f8f4f",
+     800.0,
+     "#93a15c",
+     1600.0,
+     "#d3bd97",
      2808.0,
      "#ffffff"
     ],
-    "color-relief-opacity": 0.92
+    "color-relief-opacity": 0.9
    },
-   "source": "dem",
+   "source": "demc",
    "type": "color-relief"
   },
   {
-   "id": "hillshade",
+   "id": "rivers",
    "paint": {
-    "hillshade-accent-color": "#6b7280",
-    "hillshade-exaggeration": 0.5,
-    "hillshade-highlight-color": "#ffffff",
-    "hillshade-method": "multidirectional",
-    "hillshade-shadow-color": "#1b2430"
-   },
-   "source": "dem",
-   "type": "hillshade"
-  },
-  {
-   "id": "rivers-line",
-   "paint": {
-    "line-color": "#4aa3df",
-    "line-opacity": 0.9,
-    "line-width": [
+    "circle-color": "#4aa3df",
+    "circle-opacity": 0.95,
+    "circle-radius": [
      "interpolate",
      [
-      "linear"
+      "exponential",
+      2
      ],
      [
       "zoom"
      ],
-     8,
+     10,
      [
       "max",
       0.6,
       [
        "get",
-       "width_m"
+       "r10"
       ]
      ],
-     12,
+     18,
      [
       "max",
-      1.4,
+      0.6,
       [
        "*",
        [
         "get",
-        "width_m"
+        "r10"
        ],
-       2
+       256.0
       ]
      ]
-    ]
+    ],
+    "circle-stroke-color": "#1b3f5c",
+    "circle-stroke-width": 0.5
    },
-   "source": "rivers",
-   "type": "line"
+   "source": "riverpts",
+   "type": "circle"
   },
   {
    "id": "sites-circle",
@@ -158,8 +165,24 @@
    ],
    "type": "raster-dem"
   },
-  "rivers": {
-   "data": "data/maplibre/rivers.geojson",
+  "demc": {
+   "bounds": [
+    34.453125,
+    31.052933985705145,
+    36.2109375,
+    33.7243396617476
+   ],
+   "encoding": "terrarium",
+   "maxzoom": 10,
+   "minzoom": 10,
+   "tileSize": 256,
+   "tiles": [
+    "data/maplibre/demc/{x}_{y}.png"
+   ],
+   "type": "raster-dem"
+  },
+  "riverpts": {
+   "data": "data/maplibre/riverpts.geojson",
    "type": "geojson"
   },
   "sites": {

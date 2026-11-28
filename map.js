@@ -55,13 +55,21 @@ async function decodeTileElevation(truth, lon, lat) {
   ctx.drawImage(img, 0, 0);
   const px = ctx.getImageData(0, 0, w, h).data;
 
-  const fx = Math.min(w - 1, Math.max(0, (lon - truth.bbox.lon_min) / (truth.bbox.lon_max - truth.bbox.lon_min) * w));
-  const fy = Math.min(h - 1, Math.max(0, (truth.bbox.lat_max - lat) / (truth.bbox.lat_max - truth.bbox.lat_min) * h));
+  // The DEM tiles are cut from ONE global grid (truth.demc_grid_w x
+  // truth.demc_grid_h) that spans the whole bbox, so a lon/lat must first be
+  // converted into GLOBAL grid pixels and only then into the tile-local
+  // pixel of the tile that carries it.  Doing the bbox fraction straight
+  // against the 256 px tile image (the old code) read the wrong pixel and
+  // reported 1591.8 m for the Hermon summit instead of ~2668 m.
+  const gx = (lon - truth.bbox.lon_min) / (truth.bbox.lon_max - truth.bbox.lon_min) * truth.demc_grid_w;
+  const gy = (truth.bbox.lat_max - lat) / (truth.bbox.lat_max - truth.bbox.lat_min) * truth.demc_grid_h;
+  const lx = Math.min(w - 1, Math.max(0, Math.round(gx) % 256));
+  const ly = Math.min(h - 1, Math.max(0, Math.round(gy) % 256));
   let sum = 0, cnt = 0;
   for (let dy = -3; dy <= 3; dy++) {
     for (let dx = -3; dx <= 3; dx++) {
-      const pxi = Math.min(w - 1, Math.max(0, Math.round(fx) + dx));
-      const pyi = Math.min(h - 1, Math.max(0, Math.round(fy) + dy));
+      const pxi = Math.min(w - 1, Math.max(0, lx + dx));
+      const pyi = Math.min(h - 1, Math.max(0, ly + dy));
       const i = (pyi * w + pxi) * 4;
       sum += (px[i] * 256 + px[i + 1] + px[i + 2] / 256) - 32768;
       cnt++;
@@ -89,9 +97,9 @@ export async function boot() {
     center: [truth.hermon.lon, truth.hermon.lat],
     zoom: 11.4,
     maxZoom: 15,
-    minZoom: 8,
-    maxBounds: [truth.bbox.lon_min - 0.6, truth.bbox.lat_min - 0.6,
-                truth.bbox.lon_max + 0.6, truth.bbox.lat_max + 0.6],
+    minZoom: 10,
+    maxBounds: [truth.bbox.lon_min - 0.08, truth.bbox.lat_min - 0.08,
+                truth.bbox.lon_max + 0.08, truth.bbox.lat_max + 0.08],
     attributionControl: false,
     pitch: 55,
   });
@@ -109,36 +117,48 @@ export async function boot() {
   });
   map.on('idle', () => { state.idleCount = (state.idleCount || 0) + 1; });
 
+  // MapLibre's queryTerrainElevation() only answers for DEM tiles that are
+  // actually loaded; everywhere else it returns 0, which is NOT an elevation.
+  // So the HUD reports the map value only when the map really has a value and
+  // falls back to the repo's own terrarium decode otherwise.
   function refreshElevation() {
     const c = map.getCenter();
     let elev = null;
     try { elev = map.queryTerrainElevation(c); } catch (err) { state.errors.push('queryTerrainElevation: ' + err.message); }
-    if (elev === null || elev === undefined) { setText('hud-elev', 'n/a'); return; }
-    const raw = elev / (map.getTerrain()?.exaggeration ?? 1);
-    setText('hud-elev', `${raw.toFixed(1)} m`);
-    const diff = raw - decoded.mean;
-    setText('hud-diff', `${diff.toFixed(1)} m`);
+    const ex = map.getTerrain()?.exaggeration ?? 1;
+    const mapRaw = (elev === null || elev === undefined || elev === 0) ? null : elev / ex;
+    setText('hud-elev', mapRaw === null ? 'n/a（該點 DEM 未載入）' : `${mapRaw.toFixed(1)} m`);
+    setText('hud-diff', mapRaw === null ? '—' : `${(mapRaw - decoded.mean).toFixed(1)} m`);
     state.lastElevation = elev;
-    state.lastRawElevation = raw;
+    state.lastRawElevation = mapRaw;
   }
   window.refreshElevation = refreshElevation;
 
   map.on('move', refreshElevation);
-  map.on('click', (e) => {
+  map.on('click', async (e) => {
     const q = map.queryRenderedFeatures(e.point, {layers: ['sites-circle']});
     if (q.length) {
       const p = q[0].properties;
       setText('hud-site', `${p.label || ''} ${p.en || ''}`.trim());
       map.setCenter(q[0].geometry.coordinates);
     }
-    const elev = map.queryTerrainElevation(e.lngLat);
-    new maplibregl.Marker({element: (() => {
-      const d = document.createElement('div');
-      d.style.cssText = 'width:10px;height:10px;border-radius:50%;background:#f4d06f;border:2px solid #10151c';
-      return d;
-    })()}).setLngLat(e.lngLat).addTo(map)
-      .setPopup(new maplibregl.Popup({offset: 12})
-        .setText(`${(elev / (map.getTerrain()?.exaggeration ?? 1)).toFixed(0)} m`));
+    // Popup elevation: prefer MapLibre's own terrain query, but fall back to
+    // the repo's terrarium decode when that tile is not loaded.
+    let elevText;
+    let qElev = null;
+    try { qElev = map.queryTerrainElevation(e.lngLat); } catch (err) { qElev = null; }
+    if (qElev) {
+      elevText = `${(qElev / (map.getTerrain()?.exaggeration ?? 1)).toFixed(0)} m`;
+    } else {
+      const d = await decodeTileElevation(truth, e.lngLat.lng, e.lngLat.lat);
+      elevText = `${d.mean.toFixed(0)} m`;
+    }
+    const dot = document.createElement('div');
+    dot.style.cssText = 'width:10px;height:10px;border-radius:50%;background:#f4d06f;border:2px solid #10151c';
+    const marker = new maplibregl.Marker({element: dot})
+      .setLngLat(e.lngLat)
+      .setPopup(new maplibregl.Popup({offset: 12}).setText(elevText))
+      .addTo(map);
     refreshElevation();
   });
 

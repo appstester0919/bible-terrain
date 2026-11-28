@@ -38,6 +38,6 @@
   "rivers": {
     "source": "OSM Overpass waterway=river/stream",
     "count": 159,
-    "total_km": 2295.3
+    "total_km": 2319.6
   }
 }

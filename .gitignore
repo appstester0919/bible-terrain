@@ -2,6 +2,7 @@
 *.png
 !data/*.png
 !data/tiles/*.png
+!data/maplibre/**/*.png
 !vendor/*.png
 
 # Build logs and diagnostics

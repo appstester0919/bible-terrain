@@ -8,6 +8,12 @@
  "decode_formula": "(R*256 + G + B/256) - 32768 (applies to the source tiles)",
  "dem_max_m": 2808.0,
  "dem_min_m": -1985.51171875,
+ "demc_grid_h": 2304,
+ "demc_grid_w": 1280,
+ "demc_land_px": 2209308,
+ "demc_sentinel_m": -3000.0,
+ "demc_tile_count": 45,
+ "demc_water_px": 739812,
  "encoding": "terrarium",
  "hermon": {
   "id": "hermon",
@@ -17,8 +23,12 @@
   "tile_x": 613,
   "tile_y": 411
  },
+ "meters_per_pixel": 152.874,
+ "relief_high_stop_m": 2808.0,
+ "relief_low_stop_m": -1985.5,
  "river_count_source": 159,
  "river_feature_count": 159,
+ "river_point_count": 114959,
  "site_count": 16,
  "terrain_exaggeration": 3,
  "tile_size": 256,
@@ -29,5 +39,13 @@
   "y0": 410,
   "y1": 418
  },
+ "water_mask_bbox": {
+  "lat_max": 33.7243396617476,
+  "lat_min": 31.052933985705145,
+  "lon_max": 36.2109375,
+  "lon_min": 34.453125
+ },
+ "water_mask_height": 2304,
+ "water_mask_width": 1280,
  "z": 10
 }

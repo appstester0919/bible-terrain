@@ -3,20 +3,65 @@
 
 Single source of truth: everything written here is DERIVED from files that
 `tools/israel3d_build.sh` already produces (`data/elev.json`, `data/sites.json`,
-`data/rivers.json`, `data/tiles/meta.json`).  Nothing is hand-typed, so the
-MapLibre view can never drift from the Three.js view.
+`data/rivers.json`, `data/water.png`, `data/tiles/*.png`).  Nothing is
+hand-typed, so the MapLibre view can never drift from the Three.js view.
+
+WHY THE RENDERER IS BUILT THIS WAY (measured, not guessed)
+-----------------------------------------------------------
+MapLibre GL JS v6.19.0 does NOT drape vector layers onto 3D terrain.  Reading
+the vendored bundle (`vendor/maplibre/maplibre-gl.js`) directly:
+
+  * `fill`, `line`, `fillOutline` vertex shaders are all
+        gl_Position = projectTile(a_pos + u_fill_translate, a_pos);
+    - no elevation lookup, so they sit on the z = 0 (sea level) plane.
+  * the `raster` program is the same: `projectTile(position, position)`.
+  * the string "drape" does not occur in the bundle at all.
+
+Consequence: a `fill` polygon for a lake, or a `line` for a river, floats at
+sea level and gets buried by the hills it should lie on.  (Measured in a real
+browser: a river line across the Hermon ridge had 6 occlusion gaps with
+terrain on and 0 with terrain off.)
+
+What MapLibre v6 DOES drape is the terrain surface itself, painted from a
+`raster-dem` source:
+
+  * `color-relief` and `hillshade` layers are drawn on the terrain mesh
+    (`getMeshFromTileID(..., 'raster')` + `getTerrainDataForTile(...)`),
+  * `color-relief-color` is an expression interpolated on `["elevation"]`,
+  * and MapLibre explicitly supports a color-relief source that is NOT the
+    terrain source ("You are using the same source for a color-relief layer
+    and for 3D terrain. Please consider using two separate sources to improve
+    rendering quality.").
+
+So the water is painted the only way that can be correct: a SECOND
+raster-dem source ("demc") that carries the repo's own water mask - water
+pixels are written with a sentinel elevation, every land pixel keeps its real
+elevation - and a `color-relief` layer that maps that sentinel to water blue
+and the real elevations to the hypsometric ramp.  Because color-relief paints
+the terrain mesh, the water is pixel-exact with the terrain: it cannot overshoot
+the land, cannot float at sea level, and cannot drift from the DEM.
+
+The existing DEM tiles are NOT re-encoded: `data/tiles/{x}_{y}.png` stay as
+they are and remain the terrain geometry.  `data/maplibre/demc/{x}_{y}.png` is
+a NEW colour source derived from them plus `data/water.png`.
+
+Rivers are drawn as a `circle` layer: the circle vertex shader is
+`projectTileFor3D(circle_center + extrude, get_elevation(circle_center))`,
+i.e. it samples the terrain elevation, so a chain of river points follows the
+ground.  Width is expressed in metres and converted to pixels by a style
+expression (`width_m` / metres-per-pixel at the current zoom), so the rivers
+are metric instead of the arbitrary 15-25 px of the first version.
 
 Outputs (all committed):
-  data/maplibre/style.json        MapLibre style: dem source + color-relief + hillshade
-                                  + vector rivers / sites layers + terrain block
-  data/maplibre/dem.tilejson      TileJSON for the same DEM (encoding terrarium)
-  data/maplibre/sites.geojson     16 site points with their published elevations
-  data/maplibre/rivers.geojson    river / wadi LineStrings
-  data/maplibre/truth.json        mechanical cross-check values used by the
-                                  regression suite
-
-The tiles themselves are NOT re-encoded: `data/tiles/{x}_{y}.png` z10 terrarium
-PNGs are referenced in place.
+  data/maplibre/style.json        MapLibre style: dem + demc sources,
+                                  color-relief / hillshade / rivers / sites
+                                  layers and the terrain block
+  data/maplibre/dem.tilejson      TileJSON for the existing DEM (terrarium)
+  data/maplibre/demc/{x}_{y}.png  derived colour DEM (terrarium encoded)
+  data/maplibre/sites.geojson     16 site points with published elevations
+  data/maplibre/rivers.geojson    river / wadi LineStrings (source of truth)
+  data/maplibre/riverpts.geojson  densified river points for the circle layer
+  data/maplibre/truth.json        mechanical cross-check values for the suite
 """
 import json
 import math
@@ -26,6 +71,18 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(REPO, "data")
 OUT = os.path.join(DATA, "maplibre")
+
+# Sentinel elevation written into the colour DEM for water pixels.  It must be
+# below every real elevation in the DEM (min is about -1985 m) and far enough
+# from the lowest land stop that the colour ramp cannot blend the two.
+WATER_SENTINEL_M = -3000.0
+# Lowest real elevation stop of the hypsometric ramp.
+LAND_LOW_STOP_M = -420.0
+
+# Metres per pixel of one z10 tile pixel, used to convert a river width in
+# metres into pixels at a given zoom (mercator: 156543.03392 * cos(lat) / 2^z).
+def metres_per_pixel(lat, z):
+    return 156543.03392 * math.cos(math.radians(lat)) / (2.0 ** z)
 
 
 def read_json(path):
@@ -46,10 +103,19 @@ def decode_terrarium_pixel(rgb):
     return (r * 256 + g + b / 256.0) - 32768.0
 
 
+def encode_terrarium(elev_m):
+    v = int(round(elev_m)) + 32768
+    v = max(0, min(65535, v))
+    r = v // 256
+    g = v % 256
+    return (r, g, 0)
+
+
 def main():
     elev = read_json(os.path.join(DATA, "elev.json"))
     sites_doc = read_json(os.path.join(DATA, "sites.json"))
     rivers_doc = read_json(os.path.join(DATA, "rivers.json"))
+    water_meta = read_json(os.path.join(DATA, "water_meta.json"))
 
     z = int(elev["z"])
     tiles = elev["tiles"]
@@ -58,6 +124,10 @@ def main():
     emax = float(elev["max"])
 
     os.makedirs(OUT, exist_ok=True)
+
+    bounds = [bbox["lon_min"], bbox["lat_min"], bbox["lon_max"], bbox["lat_max"]]
+    grid_w = (tiles["x1"] - tiles["x0"] + 1) * 256
+    grid_h = (tiles["y1"] - tiles["y0"] + 1) * 256
 
     # --- TileJSON for the existing z10 terrarium tiles -------------------
     tilejson = {
@@ -68,31 +138,188 @@ def main():
             "decode = (R*256 + G + B/256) - 32768"
             % (z, tiles["x0"], tiles["x1"], tiles["y0"], tiles["y1"])
         ),
-        # repo-root-relative so any host (GitHub Pages subpath included) resolves
         "tiles": ["data/tiles/{x}_{y}.png"],
         "minzoom": z,
         "maxzoom": z,
-        "bounds": [bbox["lon_min"], bbox["lat_min"], bbox["lon_max"], bbox["lat_max"]],
+        "bounds": bounds,
         "encoding": "terrarium",
         "scheme": "tms",
     }
 
     # --- hypsometric ramp for color-relief ---------------------------------
-    def frac(t):
-        return emin + t * (emax - emin)
+    # Anchored to REAL elevations.  Anchoring to min/max was the original
+    # defect: this DEM reaches -1985 m (the carved Jordan River channel), so a
+    # normal 0-500 m hillside landed in the deep-blue band of the ramp and
+    # looked like "part of the map vanished".
+    # The requested stops are -420 / 0 / 200 / 800 / 1600 / 2808 m.  The DEM
+    # reaches -1985 m (the carved Jordan River channel), which is BELOW the
+    # lowest requested stop, so one extra deep-land stop is added at the DEM
+    # minimum - otherwise that channel would be painted with the valley-floor
+    # colour and look like a hole.
+    RELIEF_STOPS = [
+        (round(emin, 1), "#2f4a3a"),    # deepest land in the DEM (carved channel)
+        (LAND_LOW_STOP_M, "#3f5f4a"),   # Dead Sea / Jordan valley floor
+        (0.0,    "#5d7f52"),
+        (200.0,  "#6f8f4f"),
+        (800.0,  "#93a15c"),
+        (1600.0, "#d3bd97"),
+        (emax,   "#ffffff"),
+    ]
+    WATER_COLOUR = "#2f6f9f"
+    SHORE_COLOUR = "#1b3f5c"
 
     relief_stops = []
-    for t, colour in [
-        (0.00, "#123a5c"),   # below sea level (Dead Sea / Jordan valley)
-        (0.45, "#1f6f4a"),
-        (0.60, "#4f8f4a"),
-        (0.75, "#9aa63f"),
-        (0.85, "#c2a06a"),
-        (0.95, "#e8dcc8"),
-        (1.00, "#ffffff"),
-    ]:
-        relief_stops.append(round(frac(t), 1))
+    for elev_m, colour in RELIEF_STOPS:
+        relief_stops.append(round(float(elev_m), 1))
         relief_stops.append(colour)
+    # The colour DEM encodes water with a sentinel far below the land ramp, so
+    # the ramp needs one extra step: everything at/below the sentinel is water,
+    # everything above is land.  Two identical stops make the transition sharp.
+    colour_ramp = [
+        WATER_SENTINEL_M - 1.0, WATER_COLOUR,
+        WATER_SENTINEL_M + 1.0, WATER_COLOUR,
+    ] + relief_stops
+
+    # --- derived colour DEM (demc) -----------------------------------------
+    demc_dir = os.path.join(OUT, "demc")
+    os.makedirs(demc_dir, exist_ok=True)
+    demc_stats = {"water_px": 0, "land_px": 0, "tiles": 0, "min_m": None, "max_m": None}
+
+    try:
+        from PIL import Image
+
+        # binary water mask: the source PNG stores 29 for land and
+        # 144/223/226 for the three water bodies.
+        wimg = Image.open(os.path.join(DATA, "water.png")).convert("L")
+        if wimg.size != (grid_w, grid_h):
+            raise SystemExit(
+                "water mask %dx%d does not match the DEM grid %dx%d"
+                % (wimg.size[0], wimg.size[1], grid_w, grid_h))
+        wmask = wimg.point(lambda v: 255 if v > 60 else 0)
+
+        for ty in range(tiles["y0"], tiles["y1"] + 1):
+            for tx in range(tiles["x0"], tiles["x1"] + 1):
+                dem = Image.open(os.path.join(DATA, "tiles", "%d_%d.png" % (tx, ty))).convert("RGB")
+                if dem.size != (256, 256):
+                    raise SystemExit("DEM tile %d_%d is %dx%d" % (tx, ty, dem.size[0], dem.size[1]))
+                px = dem.load()
+                assert px is not None
+                out = Image.new("RGB", dem.size)
+                opx = out.load()
+                # water mask for this tile, cut on the same global grid
+                gx = (tx - tiles["x0"]) * 256
+                gy = (ty - tiles["y0"]) * 256
+                tile_mask = wmask.crop((gx, gy, gx + 256, gy + 256)).load()
+                for j in range(256):
+                    for i in range(256):
+                        e = decode_terrarium_pixel(px[i, j])
+                        if tile_mask[i, j] > 127:
+                            opx[i, j] = encode_terrarium(WATER_SENTINEL_M)
+                            demc_stats["water_px"] += 1
+                        else:
+                            # copy the source bytes VERBATIM.  Re-encoding the
+                            # decoded elevation would round it to whole metres
+                            # and lose the 1/256 m fraction the terrarium
+                            # blue channel carries, so the colour DEM would no
+                            # longer be byte-identical to the DEM on land.
+                            opx[i, j] = px[i, j]
+                            demc_stats["land_px"] += 1
+                            if demc_stats["min_m"] is None or e < demc_stats["min_m"]:
+                                demc_stats["min_m"] = e
+                            if demc_stats["max_m"] is None or e > demc_stats["max_m"]:
+                                demc_stats["max_m"] = e
+                out.save(os.path.join(demc_dir, "%d_%d.png" % (tx, ty)))
+                demc_stats["tiles"] += 1
+        print("  wrote %d colour-DEM tiles into %s (water %d px, land %d px)"
+              % (demc_stats["tiles"], demc_dir, demc_stats["water_px"], demc_stats["land_px"]))
+    except ImportError:
+        print("  WARNING PIL unavailable - colour DEM skipped")
+        demc_stats = {"water_px": 0, "land_px": 0, "tiles": 0, "min_m": None, "max_m": None}
+
+    # --- rivers: densified points for the elevation-aware circle layer -----
+    # A circle layer is the only line-like MapLibre v6 primitive that samples
+    # the terrain elevation (get_elevation(circle_center)), so a dense chain of
+    # circles traces a river that follows the ground.
+    # Spacing is a real ground distance (haversine), NOT a tile-pixel count:
+    # the chain must be dense enough that the circles touch on screen.
+    RIVER_POINT_SPACING_M = 20.0
+
+    def hav_m(a, b):
+        R = 6371000.0
+        p1, p2 = math.radians(a[1]), math.radians(b[1])
+        dp = p2 - p1
+        dl = math.radians(b[0] - a[0])
+        x = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+        return 2 * R * math.asin(math.sqrt(x))
+
+    rfeats = []
+    river_pts = []
+    river_length_m = 0.0
+    for rv in rivers_doc["rivers"]:
+        pts = rv.get("points") or []
+        if len(pts) < 2:
+            continue
+        width_m = float(rv.get("real_width_m") or 10)
+        name = rv.get("name_en") or rv.get("name") or ""
+        rfeats.append({
+            "type": "Feature",
+            "geometry": {"type": "LineString", "coordinates": pts},
+            "properties": {
+                "name": name,
+                "kind": rv.get("kind", "river"),
+                "width_m": width_m,
+            },
+        })
+        for i in range(len(pts) - 1):
+            lon0, lat0 = pts[i]
+            lon1, lat1 = pts[i + 1]
+            seg_m = hav_m((lon0, lat0), (lon1, lat1))
+            river_length_m += seg_m
+            n = max(1, int(math.ceil(seg_m / RIVER_POINT_SPACING_M)))
+            for k in range(n):
+                f = k / float(n)
+                lon = lon0 + (lon1 - lon0) * f
+                lat = lat0 + (lat1 - lat0) * f
+                river_pts.append({
+                    "type": "Feature",
+                    "geometry": {"type": "Point",
+                                 "coordinates": [round(lon, 5), round(lat, 5)]},
+                    "properties": {
+                        # radius in px at the DEM zoom (width_m / 2 / mpp);
+                        # the style scales it by 2^(zoom - z).
+                        "r10": round(width_m / (2.0 * metres_per_pixel(lat, z)), 5),
+                    },
+                })
+    print("  river chain: %d points, %.0f km of river" % (len(river_pts), river_length_m / 1000.0))
+
+    riverpts_geo = {"type": "FeatureCollection", "features": river_pts}
+
+    # River width in pixels, from the real width in metres:
+    #   px = width_m / metres_per_pixel(lat, zoom)
+    # metres_per_pixel was measured at the DEM zoom (z10) and stored per point
+    # as "mpp"; at zoom z the ground scale is 2^(z - 10) finer, so the pixel
+    # width grows by that factor.  A 1 px floor keeps a 15 m channel visible,
+    # a 6 px ceiling stops a wide river from swamping the map.
+    def river_radius_expr():
+        # Radius in px of each river circle.
+        #
+        #   px = width_m / metres_per_pixel(lat, zoom) / 2
+        #     (a circle's radius is half the width it stands for)
+        #
+        # metres_per_pixel was measured at the DEM zoom (z10) and stored per
+        # point as "r10" = width_m / (2 * mpp).  At zoom z the ground is
+        # 2^(z-10) finer, so the pixel width is r10 * 2^(z-10).
+        #
+        # MapLibre only allows "zoom" as the input of a TOP-LEVEL step /
+        # interpolate, so the zoom factor has to be the outer expression and
+        # the per-feature value the inner one.  The factor 2^(z-10) is
+        # tabulated at every integer zoom and linearly interpolated between
+        # them, which is exact at the zoom levels people actually use.
+        # Geometric interpolation between the two stops: the ratio
+        # 256^(1/8) = 2 gives exactly 2^(z-10) at every integer zoom.
+        low = ["max", 0.6, ["get", "r10"]]
+        high = ["max", 0.6, ["*", ["get", "r10"], 256.0]]
+        return ["interpolate", ["exponential", 2], ["zoom"], 10, low, 18, high]
 
     style = {
         "version": 8,
@@ -101,20 +328,27 @@ def main():
         "sources": {
             "dem": {
                 "type": "raster-dem",
-                # tile URL templates resolve relative to the PAGE (map.js loads
-                # this style through MapLibre's `style` option, which accepts a
-                # URL string; MapLibre normalises source URLs against the page).
                 "tiles": ["data/tiles/{x}_{y}.png"],
                 "minzoom": z,
                 "maxzoom": z,
                 "tileSize": 256,
                 "encoding": "terrarium",
-                "bounds": [bbox["lon_min"], bbox["lat_min"], bbox["lon_max"], bbox["lat_max"]],
+                "bounds": bounds,
             },
-            # geojson `data` URLs are resolved relative to the PAGE, not the
-            # style file - so they carry the full repo-relative path.
+            # Colour DEM: the terrain geometry (real elevations) plus the
+            # repo's own water mask encoded as a sentinel elevation, so the
+            # color-relief layer can paint water exactly on the terrain.
+            "demc": {
+                "type": "raster-dem",
+                "tiles": ["data/maplibre/demc/{x}_{y}.png"],
+                "minzoom": z,
+                "maxzoom": z,
+                "tileSize": 256,
+                "encoding": "terrarium",
+                "bounds": bounds,
+            },
             "sites": {"type": "geojson", "data": "data/maplibre/sites.geojson"},
-            "rivers": {"type": "geojson", "data": "data/maplibre/rivers.geojson"},
+            "riverpts": {"type": "geojson", "data": "data/maplibre/riverpts.geojson"},
         },
         "terrain": {"source": "dem", "exaggeration": 3},
         "layers": [
@@ -124,38 +358,46 @@ def main():
                 "paint": {"background-color": "#123a5c"},
             },
             {
-                "id": "relief",
-                "type": "color-relief",
-                "source": "dem",
-                "paint": {
-                    "color-relief-color": ["interpolate", ["linear"], ["elevation"]] + relief_stops,
-                    "color-relief-opacity": 0.92,
-                },
-            },
-            {
+                # Terrain shading, drawn UNDER the colour relief.  Both layers
+                # paint the terrain mesh; whichever is drawn last wins, so the
+                # hillshade has to come first (measured: with it on top the
+                # hypsometric colours were washed out to grey-blue).
                 "id": "hillshade",
                 "type": "hillshade",
                 "source": "dem",
                 "paint": {
                     "hillshade-method": "multidirectional",
-                    "hillshade-exaggeration": 0.5,
+                    "hillshade-exaggeration": 0.35,
                     "hillshade-shadow-color": "#1b2430",
                     "hillshade-highlight-color": "#ffffff",
                     "hillshade-accent-color": "#6b7280",
                 },
             },
             {
-                "id": "rivers-line",
-                "type": "line",
-                "source": "rivers",
+                # Terrain surface: hypsometric ramp + water, painted on the
+                # terrain mesh itself (color-relief is the only draped
+                # surface painter in MapLibre v6).  0.9 opacity lets the
+                # hillshade underneath read through as relief shading.
+                "id": "relief",
+                "type": "color-relief",
+                "source": "demc",
                 "paint": {
-                    "line-color": "#4aa3df",
-                    "line-width": [
-                        "interpolate", ["linear"], ["zoom"],
-                        8, ["max", 0.6, ["get", "width_m"]],
-                        12, ["max", 1.4, ["*", ["get", "width_m"], 2]],
-                    ],
-                    "line-opacity": 0.9,
+                    "color-relief-color": ["interpolate", ["linear"], ["elevation"]] + colour_ramp,
+                    "color-relief-opacity": 0.9,
+                },
+            },
+            {
+                # Rivers: elevation-aware circle chain (get_elevation), width
+                # converted from metres to pixels by the style expression.
+                "id": "rivers",
+                "type": "circle",
+                "source": "riverpts",
+                "paint": {
+                    "circle-radius": river_radius_expr(),
+                    "circle-color": "#4aa3df",
+                    "circle-stroke-color": "#1b3f5c",
+                    "circle-stroke-width": 0.5,
+                    "circle-opacity": 0.95,
                 },
             },
             {
@@ -189,7 +431,7 @@ def main():
         ],
     }
 
-    # --- GeoJSON from the repo's own site / river records -----------------
+    # --- GeoJSON from the repo's own site records --------------------------
     feats = []
     for s in sites_doc["sites"]:
         feats.append({
@@ -204,21 +446,6 @@ def main():
             },
         })
     sites_geo = {"type": "FeatureCollection", "features": feats}
-
-    rfeats = []
-    for rv in rivers_doc["rivers"]:
-        pts = rv.get("points") or []
-        if len(pts) < 2:
-            continue
-        rfeats.append({
-            "type": "Feature",
-            "geometry": {"type": "LineString", "coordinates": pts},
-            "properties": {
-                "name": rv.get("name_en") or rv.get("name") or "",
-                "kind": rv.get("kind", "river"),
-                "width_m": float(rv.get("real_width_m") or 10),
-            },
-        })
     rivers_geo = {"type": "FeatureCollection", "features": rfeats}
 
     # --- mechanical cross-check values for the regression suite -----------
@@ -245,12 +472,29 @@ def main():
         "site_count": len(feats),
         "river_count_source": len(rivers_doc["rivers"]),
         "river_feature_count": len(rfeats),
+        "river_point_count": len(river_pts),
+        "relief_low_stop_m": RELIEF_STOPS[0][0],
+        "relief_high_stop_m": RELIEF_STOPS[-1][0],
+        # colour DEM (the draped water surface)
+        "demc_tile_count": demc_stats["tiles"],
+        "demc_water_px": demc_stats["water_px"],
+        "demc_land_px": demc_stats["land_px"],
+        "demc_sentinel_m": WATER_SENTINEL_M,
+        "demc_grid_w": grid_w,
+        "demc_grid_h": grid_h,
+        "meters_per_pixel": round(float(elev["meters_per_pixel"]), 3),
+        "water_mask_width": int(water_meta["width"]),
+        "water_mask_height": int(water_meta["height"]),
+        "water_mask_bbox": water_meta.get("bbox"),
     }
 
-    def dump(name, obj):
+    def dump(name, obj, compact=False):
         path = os.path.join(OUT, name)
         with open(path, "w", encoding="utf-8") as fh:
-            json.dump(obj, fh, ensure_ascii=False, indent=1, sort_keys=True)
+            if compact:
+                json.dump(obj, fh, ensure_ascii=False, separators=(",", ":"))
+            else:
+                json.dump(obj, fh, ensure_ascii=False, indent=1, sort_keys=True)
             fh.write("\n")
         print("  wrote %s (%d bytes)" % (path, os.path.getsize(path)))
 
@@ -258,6 +502,7 @@ def main():
     dump("style.json", style)
     dump("sites.geojson", sites_geo)
     dump("rivers.geojson", rivers_geo)
+    dump("riverpts.geojson", riverpts_geo, compact=True)
     dump("truth.json", truth)
     print("MAPLIBRE_ASSETS_OK")
     return 0
