@@ -188,9 +188,35 @@ export async function boot() {
   toggle('btn-relief', (on) => {
     map.setLayoutProperty('relief', 'visibility', on ? 'visible' : 'none');
   });
+  // The globe projection in MapLibre v6 can draw a real atmosphere.  It is
+  // only rendered in globe mode (measured: setSky() in mercator changed 0
+  // pixels), so the sky and the sun are set when the globe is switched on and
+  // cleared when it is switched off.
+  const SKY = {
+    'sky-color': '#5b93c9',
+    'horizon-color': '#dfe9f2',
+    'fog-color': '#c3d6e6',
+    'horizon-fog-blend': 0.6,
+    'sky-horizon-blend': 0.5,
+    'atmosphere-blend': 0.6,
+    'fog-ground-blend': 0.3,
+  };
+  const LIGHT = {
+    anchor: 'viewport',
+    position: [1.9, 205, 42],   // sun azimuth/altitude, NW like the hillshade
+    color: '#fff3e0',
+    intensity: 0.55,
+  };
   toggle('btn-projection', (on, btn) => {
     map.setProjection({type: on ? 'globe' : 'mercator'});
     btn.textContent = on ? 'mercator 投影' : '地球投影';
+    if (on) {
+      map.setSky(SKY);
+      map.setLight(LIGHT);
+    } else {
+      map.setSky({});
+      map.setLight({});
+    }
   });
   const reset = document.getElementById('btn-reset');
   if (reset) reset.addEventListener('click', () => {

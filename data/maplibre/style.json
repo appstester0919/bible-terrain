@@ -8,18 +8,6 @@
    "type": "background"
   },
   {
-   "id": "hillshade",
-   "paint": {
-    "hillshade-accent-color": "#6b7280",
-    "hillshade-exaggeration": 0.35,
-    "hillshade-highlight-color": "#ffffff",
-    "hillshade-method": "multidirectional",
-    "hillshade-shadow-color": "#1b2430"
-   },
-   "source": "dem",
-   "type": "hillshade"
-  },
-  {
    "id": "relief",
    "paint": {
     "color-relief-color": [
@@ -42,17 +30,46 @@
      "#5d7f52",
      200.0,
      "#6f8f4f",
+     400.0,
+     "#839a53",
+     600.0,
+     "#97a35f",
      800.0,
-     "#93a15c",
+     "#a9a874",
+     1000.0,
+     "#bcb489",
+     1200.0,
+     "#cdbb98",
+     1400.0,
+     "#d9c7a8",
      1600.0,
-     "#d3bd97",
+     "#e0d3bb",
+     1900.0,
+     "#ece4d2",
+     2200.0,
+     "#f4efe2",
+     2500.0,
+     "#fbf8f1",
      2808.0,
      "#ffffff"
     ],
-    "color-relief-opacity": 0.9
+    "color-relief-opacity": 1
    },
    "source": "demc",
    "type": "color-relief"
+  },
+  {
+   "id": "hillshade",
+   "paint": {
+    "hillshade-accent-color": "#6b7280",
+    "hillshade-exaggeration": 0.6,
+    "hillshade-highlight-color": "#fffaf0",
+    "hillshade-illumination-direction": 315,
+    "hillshade-method": "combined",
+    "hillshade-shadow-color": "#16222e"
+   },
+   "source": "dem",
+   "type": "hillshade"
   },
   {
    "id": "rivers",

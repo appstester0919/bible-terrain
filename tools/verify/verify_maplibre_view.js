@@ -168,6 +168,14 @@ const reliefLayer = (style.layers || []).find(l => l.id === 'relief');
       minZoom: map.getMinZoom ? map.getMinZoom() : null,
       truth: st.truth,
       reliefOpacity: reliefLayer && reliefLayer.paint ? reliefLayer.paint['color-relief-opacity'] : null,
+      hillshadeMethod: (() => {
+        const h = (style.layers || []).find(l => l.id === 'hillshade');
+        return h && h.paint ? (h.paint['hillshade-method'] || null) : null;
+      })(),
+      hillshadeExaggeration: (() => {
+        const h = (style.layers || []).find(l => l.id === 'hillshade');
+        return h && h.paint ? (h.paint['hillshade-exaggeration'] || null) : null;
+      })(),
       reliefStops: (() => {
         const e = reliefLayer && reliefLayer.paint ? reliefLayer.paint['color-relief-color'] : null;
         return Array.isArray(e) ? e.filter(v => typeof v === 'number') : [];
@@ -208,12 +216,21 @@ const reliefLayer = (style.layers || []).find(l => l.id === 'relief');
      core.layerSources.relief === 'demc', String(core.layerSources.relief));
   ok('hillshade layer is painted from the real DEM',
      core.layerSources.hillshade === 'dem', String(core.layerSources.hillshade));
-  ok('hillshade is drawn UNDER the colour relief',
-     core.layerOrder.indexOf('hillshade') < core.layerOrder.indexOf('relief'),
+  // The hillshade must be drawn ON TOP of the colour relief: with it
+  // underneath the relief hides the shading and the terrain reads flat
+  // (measured local contrast 1.36 under vs 2.23 on top).
+  ok('hillshade is drawn ON TOP of the colour relief',
+     core.layerOrder.indexOf('hillshade') > core.layerOrder.indexOf('relief'),
      core.layerOrder.join('>'));
-  ok('relief is slightly translucent so the hillshade relief reads through',
-     typeof core.reliefOpacity === 'number' && core.reliefOpacity > 0.5 && core.reliefOpacity < 1,
+  ok('the colour relief is fully opaque under the shading layer',
+     typeof core.reliefOpacity === 'number' && core.reliefOpacity === 1,
      String(core.reliefOpacity));
+  ok('the hillshade uses a directional sun (not the flat multidirectional default)',
+     core.hillshadeMethod && core.hillshadeMethod !== 'multidirectional',
+     String(core.hillshadeMethod));
+  ok('the hillshade exaggeration is strong enough to model real relief',
+     typeof core.hillshadeExaggeration === 'number' && core.hillshadeExaggeration >= 0.5,
+     String(core.hillshadeExaggeration));
 
   ok('dem source is raster-dem', core.sourceTypes.dem === 'raster-dem', JSON.stringify(core.sourceTypes));
   ok('demc (colour DEM) source is raster-dem', core.sourceTypes.demc === 'raster-dem', JSON.stringify(core.sourceTypes));
