@@ -91,10 +91,21 @@ export async function boot() {
   const decoded = await decodeTileElevation(truth, truth.hermon.lon, truth.hermon.lat);
   setText('hud-truth', `${decoded.mean.toFixed(1)} m`);
 
+  // The 3D flight app links here with ?lat=&lon= so the map opens on the
+  // place you were just looking at.  Without the parameters the map opens
+  // on Hermon, as before.
+  const q = new URLSearchParams(location.search);
+  const qLat = parseFloat(q.get('lat'));
+  const qLon = parseFloat(q.get('lon'));
+  const haveSpot = isFinite(qLat) && isFinite(qLon) &&
+                   qLat > truth.bbox.lat_min - 0.2 && qLat < truth.bbox.lat_max + 0.2 &&
+                   qLon > truth.bbox.lon_min - 0.2 && qLon < truth.bbox.lon_max + 0.2;
+  const startCenter = haveSpot ? [qLon, qLat] : [truth.hermon.lon, truth.hermon.lat];
+
   const map = new maplibregl.Map({
     container: 'map',
     style: STYLE_URL,
-    center: [truth.hermon.lon, truth.hermon.lat],
+    center: startCenter,
     zoom: 11.4,
     maxZoom: 15,
     minZoom: 10,
@@ -116,6 +127,17 @@ export async function boot() {
     refreshElevation();
   });
   map.on('idle', () => { state.idleCount = (state.idleCount || 0) + 1; });
+
+  // Keep the "back to the 3D flight view" link pointing at the place the map
+  // is currently showing, so the round trip never loses the view.
+  function refreshBackLink() {
+    const el = document.getElementById('link-3d');
+    if (!el) return;
+    const c = map.getCenter();
+    el.href = 'index.html?lat=' + c.lat.toFixed(5) + '&lon=' + c.lng.toFixed(5);
+  }
+  map.on('moveend', refreshBackLink);
+  map.on('load', refreshBackLink);
 
   // MapLibre's queryTerrainElevation() only answers for DEM tiles that are
   // actually loaded; everywhere else it returns 0, which is NOT an elevation.

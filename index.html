@@ -110,6 +110,13 @@
     border:1px solid var(--line);border-radius:8px;padding:7px 11px;cursor:pointer;white-space:nowrap;
     -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:manipulation}
   #controls button:hover{background:rgba(255,210,63,.22);border-color:rgba(255,210,63,.5)}
+  /* The link to the parallel MapLibre map-view: it must look like one of the
+     control buttons so the way back is obvious on a phone. */
+  #controls .linkbtn{font:inherit;font-size:12.5px;color:var(--ink);background:rgba(255,255,255,.10);
+    border:1px solid var(--line);border-radius:8px;padding:7px 11px;white-space:nowrap;text-decoration:none;
+    display:inline-flex;align-items:center;
+    -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:manipulation}
+  #controls .linkbtn:hover{background:rgba(255,210,63,.22);border-color:rgba(255,210,63,.5)}
   #controls button.on{background:rgba(255,210,63,.42);border-color:rgba(255,210,63,.8)}
   /* ---- compact layout (touch device, or any screen narrower than 1100 px)
      top-left  : scale bar chip        top-right : compass
@@ -120,6 +127,7 @@
     flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;
     max-width:96vw;padding:6px;gap:6px;-webkit-overflow-scrolling:touch}
   body.compact #controls button{font-size:11.5px;padding:6px 9px}
+  body.compact #controls .linkbtn{font-size:11.5px;padding:6px 9px}
   body.compact #legendbox{bottom:auto;top:8px;left:8px;right:auto;transform:none;padding:5px 9px}
   body.compact #legendbox h3{display:none}
   body.compact #scalewrap{margin-top:0;padding-top:0;border-top:none}
@@ -315,6 +323,7 @@
   <button id="btn_sens" type="button">靈敏度：中</button>
   <button id="btn_cal" type="button">校準</button>
   <button id="btn_boost" type="button" aria-pressed="false">加速</button>
+  <a class="linkbtn" id="btn_mapview" href="map.html" title="同一份地形資料的 MapLibre 地圖視圖">→ 地圖視圖</a>
 </div>
 
 <div id="sites" class="panel">
@@ -379,6 +388,64 @@
   }
   applyLayoutMode();
   addEventListener('resize', applyLayoutMode);
+
+  // --- link to the parallel MapLibre map-view, and back again --------------
+  //
+  // The two views are the same data (the same terrarium DEM), so moving
+  // between them should not lose the place you were looking at.  The link
+  // carries the current camera position as lat/lon query parameters, and on
+  // the way back the app flies to the position given in the URL.
+  //
+  // The button is a plain <a> so it works even before app.js has booted.
+  function currentGeo() {
+    const a = window.__israel3d;
+    if (!a || !a.state || !a.state.meta) return null;
+    const g = a.state.meta.geo;
+    const p = a.getCamera().position;
+    const lon = g.lon_min + (p.x / g.world_width_m + 0.5) * (g.lon_max - g.lon_min);
+    const my = g.merc_y_top - (p.z / g.world_height_m + 0.5) * (g.merc_y_top - g.merc_y_bot);
+    const lat = Math.atan(Math.sinh(my)) * 180 / Math.PI;
+    return {lat: lat, lon: lon};
+  }
+  let lastLat = null, lastLon = null;
+  function refreshMapLink() {
+    const el = document.getElementById('btn_mapview');
+    if (!el) return;
+    const g = currentGeo();
+    if (!g) { el.href = 'map.html'; return; }
+    if (g.lat === lastLat && g.lon === lastLon) return;
+    lastLat = g.lat; lastLon = g.lon;
+    el.href = 'map.html?lat=' + g.lat.toFixed(5) + '&lon=' + g.lon.toFixed(5);
+  }
+  // The app exposes its handle once the scene is up; poll briefly for it.
+  let mapLinkTries = 0;
+  (function pollMapLink() {
+    refreshMapLink();
+    if (++mapLinkTries < 40 && !window.__israel3d) setTimeout(pollMapLink, 250);
+  })();
+  // ...and then keep it in step with the camera.  A one-off poll is not
+  // enough: the user flies somewhere and the link must point THERE, not at
+  // where the app happened to boot.  Only write when the value changed, so
+  // this stays cheap on a phone.
+  setInterval(refreshMapLink, 500);
+
+  // Coming back from the map view: fly to the position in the URL.
+  (function applyIncomingPosition() {
+    const q = new URLSearchParams(location.search);
+    const lat = parseFloat(q.get('lat'));
+    const lon = parseFloat(q.get('lon'));
+    if (!isFinite(lat) || !isFinite(lon)) return;
+    let tries = 0;
+    (function waitForApp() {
+      const a = window.__israel3d;
+      if (a && a.setView) {
+        const cam = a.getCamera();
+        a.setView(lon, lat, cam.position.y, -30, 0);
+        return;
+      }
+      if (++tries < 60) setTimeout(waitForApp, 250);
+    })();
+  })();
 </script>
 <script type="module" src="app.js"></script>
 </body>

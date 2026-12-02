@@ -479,6 +479,29 @@ const reliefLayer = (style.layers || []).find(l => l.id === 'relief');
   ok('the on/off control raises no runtime errors',
      ctl.newErrors && ctl.newErrors.length === 0, JSON.stringify(ctl.newErrors));
 
+  // --- the two-way link to the 3D flight app --------------------------------
+  const link = await cdp.evaluate(`(async () => {
+    const st = window.__mlview;
+    const before = st.errors.length;
+    const a = document.getElementById('link-3d');
+    if (!a) return {found: false};
+    window.map.jumpTo({center: [35.18, 32.28], zoom: 11.6, pitch: 0, bearing: 0});
+    await new Promise(r => setTimeout(r, 2500));
+    const href = a.getAttribute('href');
+    const q = new URL(href, document.baseURI);
+    return {found: true, href: href,
+            lat: parseFloat(q.searchParams.get('lat')),
+            lon: parseFloat(q.searchParams.get('lon')),
+            newErrors: st.errors.slice(before).slice(0, 4)};
+  })()`);
+  ok('the map view has a link back to the 3D flight app', link.found === true);
+  ok('the back link carries the current map position',
+     isFinite(link.lat) && isFinite(link.lon) &&
+     Math.abs(link.lat - 32.28) < 0.02 && Math.abs(link.lon - 35.18) < 0.02,
+     link.href);
+  ok('the back link raises no runtime errors',
+     link.newErrors && link.newErrors.length === 0, JSON.stringify(link.newErrors));
+
   // --- globe projection -----------------------------------------------------
   const globe = await cdp.evaluate(`(async () => {
     const st = window.__mlview; const before = st.errors.length;
