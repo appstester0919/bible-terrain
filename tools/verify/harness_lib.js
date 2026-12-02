@@ -232,7 +232,10 @@ class CDP {
       expression, returnByValue: true, awaitPromise: true,
     });
     if (r.exceptionDetails) {
-      throw new Error('page exception: ' + JSON.stringify(r.exceptionDetails.text || r.exceptionDetails));
+      const det = r.exceptionDetails || {};
+      const msg = (det.exception && (det.exception.description || det.exception.value))
+        || det.text || JSON.stringify(det);
+      throw new Error('page exception: ' + msg);
     }
     return r.result ? r.result.value : undefined;
   }

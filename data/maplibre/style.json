@@ -88,6 +88,92 @@
    "type": "hillshade"
   },
   {
+   "id": "relief_flat",
+   "layout": {
+    "visibility": "none"
+   },
+   "paint": {
+    "color-relief-color": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "elevation"
+     ],
+     -3001.0,
+     "#2f6f9f",
+     -2999.0,
+     "#2f6f9f",
+     -1985.5,
+     "#2f4a3a",
+     -420.0,
+     "#3f5f4a",
+     -300.0,
+     "#456a4c",
+     -200.0,
+     "#4b7350",
+     -100.0,
+     "#52784a",
+     0.0,
+     "#5d7f52",
+     25.0,
+     "#658a52",
+     50.0,
+     "#6d904c",
+     100.0,
+     "#74964f",
+     150.0,
+     "#7d9c52",
+     200.0,
+     "#83a053",
+     300.0,
+     "#8fa95e",
+     400.0,
+     "#9bb269",
+     600.0,
+     "#a9ba78",
+     800.0,
+     "#b7c387",
+     1000.0,
+     "#c3ca9a",
+     1200.0,
+     "#cfd1ae",
+     1400.0,
+     "#dbd8c2",
+     1600.0,
+     "#e6dfd2",
+     1900.0,
+     "#efe7dc",
+     2200.0,
+     "#f5efe6",
+     2500.0,
+     "#fbf8f1",
+     2808.0,
+     "#ffffff"
+    ],
+    "color-relief-opacity": 1
+   },
+   "source": "demc_flat",
+   "type": "color-relief"
+  },
+  {
+   "id": "hillshade_flat",
+   "layout": {
+    "visibility": "none"
+   },
+   "paint": {
+    "hillshade-accent-color": "#6b7280",
+    "hillshade-exaggeration": 1,
+    "hillshade-highlight-color": "#fffaf0",
+    "hillshade-illumination-direction": 315,
+    "hillshade-method": "combined",
+    "hillshade-shadow-color": "#101c28"
+   },
+   "source": "dem_flat",
+   "type": "hillshade"
+  },
+  {
    "id": "rivers",
    "paint": {
     "circle-color": "#4aa3df",
@@ -190,6 +276,22 @@
     33.7243396617476
    ],
    "encoding": "terrarium",
+   "maxzoom": 12,
+   "minzoom": 10,
+   "tileSize": 256,
+   "tiles": [
+    "data/tiles_pyramid/{z}/{x}_{y}.png"
+   ],
+   "type": "raster-dem"
+  },
+  "dem_flat": {
+   "bounds": [
+    34.453125,
+    31.052933985705145,
+    36.2109375,
+    33.7243396617476
+   ],
+   "encoding": "terrarium",
    "maxzoom": 10,
    "minzoom": 10,
    "tileSize": 256,
@@ -199,6 +301,22 @@
    "type": "raster-dem"
   },
   "demc": {
+   "bounds": [
+    34.453125,
+    31.052933985705145,
+    36.2109375,
+    33.7243396617476
+   ],
+   "encoding": "terrarium",
+   "maxzoom": 12,
+   "minzoom": 10,
+   "tileSize": 256,
+   "tiles": [
+    "data/maplibre/demc_pyramid/{z}/{x}_{y}.png"
+   ],
+   "type": "raster-dem"
+  },
+  "demc_flat": {
    "bounds": [
     34.453125,
     31.052933985705145,

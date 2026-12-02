@@ -2,6 +2,7 @@
 *.png
 !data/*.png
 !data/tiles/*.png
+!data/tiles_pyramid/**/*.png
 !data/maplibre/**/*.png
 !vendor/*.png
 

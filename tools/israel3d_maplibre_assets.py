@@ -76,6 +76,11 @@ OUT = os.path.join(DATA, "maplibre")
 # below every real elevation in the DEM (min is about -1985 m) and far enough
 # from the lowest land stop that the colour ramp cannot blend the two.
 WATER_SENTINEL_M = -3000.0
+# Highest zoom level of the real DEM pyramid (z10 = 152.87 m/px,
+# z11 = 76.4 m/px, z12 = 38.2 m/px).
+PYRAMID_MAXZOOM = 12
+# Zoom levels of the pyramid that the colour DEM is derived for.
+PYRAMID_ZOOMS = [10, 11, 12]
 # Lowest real elevation stop of the hypsometric ramp.
 LAND_LOW_STOP_M = -420.0
 
@@ -111,6 +116,22 @@ def encode_terrarium(elev_m):
     return (r, g, 0)
 
 
+def merc_y(lat_deg):
+    """Web-Mercator y (radians of the projection), the same frame MapLibre uses."""
+    lr = math.radians(lat_deg)
+    return math.log(math.tan(lr) + 1.0 / math.cos(lr))
+
+
+def pyramid_tile_bounds(z, x, y):
+    """Geographic bounds (lon_min, lon_max, lat_top, lat_bot) of one tile."""
+    n = 2 ** z
+    lon_min = x / n * 360.0 - 180.0
+    lon_max = (x + 1) / n * 360.0 - 180.0
+    lat_top = math.degrees(math.atan(math.sinh(math.pi * (1.0 - 2.0 * y / n))))
+    lat_bot = math.degrees(math.atan(math.sinh(math.pi * (1.0 - 2.0 * (y + 1) / n))))
+    return lon_min, lon_max, lat_top, lat_bot
+
+
 def main():
     elev = read_json(os.path.join(DATA, "elev.json"))
     sites_doc = read_json(os.path.join(DATA, "sites.json"))
@@ -124,6 +145,31 @@ def main():
     emax = float(elev["max"])
 
     os.makedirs(OUT, exist_ok=True)
+
+    # --- make sure the real DEM pyramid exists -----------------------------
+    #
+    # The MapLibre view needs real z11 (76 m/px) and z12 (38 m/px) DEM tiles:
+    # a raster-dem source whose maxzoom equals its only level has nothing to
+    # show above that zoom, so MapLibre magnifies a 152.87 m/px raster and
+    # most of the map turns smooth.  The pyramid is fetched from the SAME
+    # upstream as the committed z10 tiles (the z10 tiles are byte-identical
+    # to elevation-tiles-prod terrarium tiles), so it is one data source.
+    #
+    # ISRAEL3D_OFFLINE=1 reuses whatever is already on disk.
+    pyramid_ok = True
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "israel3d_fetch_dem_pyramid",
+            os.path.join(REPO, "tools", "israel3d_fetch_dem_pyramid.py"))
+        pyramid_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pyramid_mod)
+        offline = os.environ.get("ISRAEL3D_OFFLINE") == "1"
+        pyramid_mod.ensure_pyramid(zooms=PYRAMID_ZOOMS, verbose=True,
+                                   allow_download=not offline)
+    except Exception as exc:  # noqa: BLE001
+        pyramid_ok = False
+        print("  WARNING DEM pyramid unavailable: %s" % exc)
 
     bounds = [bbox["lon_min"], bbox["lat_min"], bbox["lon_max"], bbox["lat_max"]]
     grid_w = (tiles["x1"] - tiles["x0"] + 1) * 256
@@ -259,6 +305,102 @@ def main():
         print("  WARNING PIL unavailable - colour DEM skipped")
         demc_stats = {"water_px": 0, "land_px": 0, "tiles": 0, "min_m": None, "max_m": None}
 
+    # --- colour DEM for the WHOLE pyramid ----------------------------------
+    #
+    # The z10 level is the committed data/maplibre/demc (built from
+    # data/tiles + data/water.png) and is copied into the pyramid verbatim.
+    # The z11 and z12 levels are derived from data/tiles_pyramid with the
+    # official water vector rasterised at that zoom, because data/water.png
+    # only exists on the z10 grid.
+    #
+    # RULE (unchanged from z10): every LAND pixel keeps the source bytes
+    # VERBATIM - re-encoding the decoded elevation would round it to whole
+    # metres and lose the 1/256 m fraction the terrarium blue channel
+    # carries, so the colour DEM would stop being byte-identical to the DEM.
+    # Only water pixels are overwritten with the sentinel elevation.
+    demc_pyramid_dir = os.path.join(OUT, "demc_pyramid")
+    pyramid_stats = {}
+    try:
+        from PIL import Image, ImageDraw
+
+        water_vec = read_json(os.path.join(DATA, "water_vector.json"))
+        wmask_cache = {}
+
+        def pyramid_water_mask(z, tx, ty):
+            """Water mask for one tile, from the official water vector."""
+            key = (z, tx, ty)
+            if key in wmask_cache:
+                return wmask_cache[key]
+            lon_min, lon_max, lat_top, lat_bot = pyramid_tile_bounds(z, tx, ty)
+            img = Image.new("L", (256, 256), 0)
+            drw = ImageDraw.Draw(img)
+            span_lon = lon_max - lon_min
+
+            def to_px(ring):
+                return [((lon - lon_min) / span_lon * 256.0,
+                         (merc_y(lat_top) - merc_y(lat)) /
+                         (merc_y(lat_top) - merc_y(lat_bot)) * 256.0)
+                        for lon, lat in ring]
+
+            for body in water_vec.get("bodies", []):
+                for part in body.get("parts", []):
+                    drw.polygon(to_px(part["ring"]), fill=255)
+                    for hole in part.get("holes") or []:
+                        drw.polygon(to_px(hole), fill=0)
+            wmask_cache[key] = img
+            return img
+
+        for level in PYRAMID_ZOOMS:
+            src_dir = os.path.join(DATA, "tiles_pyramid", str(level))
+            dst_dir = os.path.join(demc_pyramid_dir, str(level))
+            if level == 10:
+                # the committed z10 colour DEM, byte for byte
+                os.makedirs(dst_dir, exist_ok=True)
+                src_committed = os.path.join(OUT, "demc")
+                for name in sorted(os.listdir(src_committed)):
+                    if not name.endswith(".png"):
+                        continue
+                    s_p = os.path.join(src_committed, name)
+                    d_p = os.path.join(dst_dir, name)
+                    if not os.path.exists(d_p) or open(s_p, "rb").read() != open(d_p, "rb").read():
+                        with open(s_p, "rb") as fi, open(d_p, "wb") as fo:
+                            fo.write(fi.read())
+                pyramid_stats[str(level)] = {
+                    "tiles": len(os.listdir(dst_dir)), "water_px": demc_stats["water_px"],
+                    "land_px": demc_stats["land_px"], "source": "committed z10 colour DEM",
+                }
+                continue
+            if not os.path.isdir(src_dir):
+                print("  pyramid colour DEM z%d: source tiles missing, skipped" % level)
+                continue
+            os.makedirs(dst_dir, exist_ok=True)
+            lvl = {"water_px": 0, "land_px": 0, "tiles": 0}
+            for name in sorted(os.listdir(src_dir)):
+                if not name.endswith(".png"):
+                    continue
+                tx, ty = [int(v) for v in name[:-4].split("_")]
+                dem = Image.open(os.path.join(src_dir, name)).convert("RGB")
+                px = dem.load()
+                assert px is not None
+                out = Image.new("RGB", dem.size)
+                opx = out.load()
+                mask = pyramid_water_mask(level, tx, ty).load()
+                for j in range(256):
+                    for i in range(256):
+                        if mask[i, j] > 127:
+                            opx[i, j] = encode_terrarium(WATER_SENTINEL_M)
+                            lvl["water_px"] += 1
+                        else:
+                            opx[i, j] = px[i, j]
+                            lvl["land_px"] += 1
+                out.save(os.path.join(dst_dir, name))
+                lvl["tiles"] += 1
+            pyramid_stats[str(level)] = lvl
+            print("  pyramid colour DEM z%d: %d tiles (water %d px, land %d px)"
+                  % (level, lvl["tiles"], lvl["water_px"], lvl["land_px"]))
+    except ImportError:
+        print("  WARNING PIL unavailable - pyramid colour DEM skipped")
+
     # --- rivers: densified points for the elevation-aware circle layer -----
     # A circle layer is the only line-like MapLibre v6 primitive that samples
     # the terrain elevation (get_elevation(circle_center)), so a dense chain of
@@ -349,11 +491,28 @@ def main():
         "name": "BibleTerrain3D MapLibre view",
         "projection": {"type": "mercator"},
         "sources": {
+            # The DEM source is the REAL pyramid, not the flat z10 sheet.
+            #
+            # WHY: a raster-dem source whose maxzoom equals its only zoom
+            # level has NOTHING to show above that zoom - MapLibre just
+            # magnifies the z10 raster, and a 152.87 m/px grid magnified to
+            # z13 has no detail left to magnify.  Measured on screen, the
+            # local contrast fell 5.86 -> 3.52 -> 1.69 -> 0.69 from z10 to
+            # z13, which is exactly the reported "some areas have detail and
+            # some areas do not": the areas that looked detailed were the
+            # ones where the magnified pixel grid was still visible as
+            # pixel edges, and the areas that looked smooth were the ones
+            # where many DEM pixels fell into one screen pixel.
+            #
+            # The pyramid carries real 76 m/px (z11) and 38 m/px (z12) data
+            # from the SAME upstream as the committed z10 tiles (the z10
+            # tiles are byte-identical to elevation-tiles-prod terrarium
+            # tiles), so the detail is in the data instead of in the pixels.
             "dem": {
                 "type": "raster-dem",
-                "tiles": ["data/tiles/{x}_{y}.png"],
+                "tiles": ["data/tiles_pyramid/{z}/{x}_{y}.png"],
                 "minzoom": z,
-                "maxzoom": z,
+                "maxzoom": PYRAMID_MAXZOOM,
                 "tileSize": 256,
                 "encoding": "terrarium",
                 "bounds": bounds,
@@ -362,6 +521,28 @@ def main():
             # repo's own water mask encoded as a sentinel elevation, so the
             # color-relief layer can paint water exactly on the terrain.
             "demc": {
+                "type": "raster-dem",
+                "tiles": ["data/maplibre/demc_pyramid/{z}/{x}_{y}.png"],
+                "minzoom": z,
+                "maxzoom": PYRAMID_MAXZOOM,
+                "tileSize": 256,
+                "encoding": "terrarium",
+                "bounds": bounds,
+            },
+            # Flat control pair: the OLD z10-only DEM.  Kept so the view can
+            # be switched back to the magnifying-glass behaviour and compared
+            # against the real pyramid side by side.  "flat" here means the
+            # DEM is a single 152.87 m/px sheet stretched over every zoom.
+            "dem_flat": {
+                "type": "raster-dem",
+                "tiles": ["data/tiles/{x}_{y}.png"],
+                "minzoom": z,
+                "maxzoom": z,
+                "tileSize": 256,
+                "encoding": "terrarium",
+                "bounds": bounds,
+            },
+            "demc_flat": {
                 "type": "raster-dem",
                 "tiles": ["data/maplibre/demc/{x}_{y}.png"],
                 "minzoom": z,
@@ -410,6 +591,35 @@ def main():
                     "hillshade-method": "combined",
                     "hillshade-illumination-direction": 315,
                     # 1 is the MapLibre maximum for this property.
+                    "hillshade-exaggeration": 1,
+                    "hillshade-shadow-color": "#101c28",
+                    "hillshade-highlight-color": "#fffaf0",
+                    "hillshade-accent-color": "#6b7280",
+                },
+            },
+            {
+                # Control layers: the SAME painting driven by the OLD flat
+                # z10-only DEM.  They start hidden and are switched on by the
+                # "金字塔 on/off" button, so the magnifying-glass behaviour
+                # and the real-pyramid behaviour can be compared in one page
+                # without rebuilding anything.
+                "id": "relief_flat",
+                "type": "color-relief",
+                "source": "demc_flat",
+                "layout": {"visibility": "none"},
+                "paint": {
+                    "color-relief-color": ["interpolate", ["linear"], ["elevation"]] + colour_ramp,
+                    "color-relief-opacity": 1,
+                },
+            },
+            {
+                "id": "hillshade_flat",
+                "type": "hillshade",
+                "source": "dem_flat",
+                "layout": {"visibility": "none"},
+                "paint": {
+                    "hillshade-method": "combined",
+                    "hillshade-illumination-direction": 315,
                     "hillshade-exaggeration": 1,
                     "hillshade-shadow-color": "#101c28",
                     "hillshade-highlight-color": "#fffaf0",
@@ -516,6 +726,24 @@ def main():
         "water_mask_width": int(water_meta["width"]),
         "water_mask_height": int(water_meta["height"]),
         "water_mask_bbox": water_meta.get("bbox"),
+        # The DEM pyramid: which levels exist, how many tiles, and the
+        # ground resolution of each level.  The regression suite asserts
+        # these numbers so a silently truncated pyramid cannot pass.
+        "pyramid_maxzoom": PYRAMID_MAXZOOM,
+        "pyramid_levels": {
+            str(lvl): {
+                "tiles": sum(
+                    1 for f in os.listdir(os.path.join(DATA, "tiles_pyramid", str(lvl)))
+                    if f.endswith(".png")
+                ) if os.path.isdir(os.path.join(DATA, "tiles_pyramid", str(lvl))) else 0,
+                "colour_tiles": pyramid_stats.get(str(lvl), {}).get("tiles", 0),
+                "water_px": pyramid_stats.get(str(lvl), {}).get("water_px", 0),
+                "land_px": pyramid_stats.get(str(lvl), {}).get("land_px", 0),
+                "meters_per_pixel": round(156543.03392 * math.cos(math.radians(
+                    (bbox["lat_min"] + bbox["lat_max"]) / 2.0)) / (2.0 ** lvl), 2),
+            }
+            for lvl in PYRAMID_ZOOMS
+        },
     }
 
     def dump(name, obj, compact=False):

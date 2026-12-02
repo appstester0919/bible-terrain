@@ -24,6 +24,30 @@
   "tile_y": 411
  },
  "meters_per_pixel": 152.874,
+ "pyramid_levels": {
+  "10": {
+   "colour_tiles": 45,
+   "land_px": 2209308,
+   "meters_per_pixel": 129.09,
+   "tiles": 45,
+   "water_px": 739812
+  },
+  "11": {
+   "colour_tiles": 209,
+   "land_px": 10749217,
+   "meters_per_pixel": 64.55,
+   "tiles": 209,
+   "water_px": 2947807
+  },
+  "12": {
+   "colour_tiles": 777,
+   "land_px": 39135935,
+   "meters_per_pixel": 32.27,
+   "tiles": 777,
+   "water_px": 11785537
+  }
+ },
+ "pyramid_maxzoom": 12,
  "relief_high_stop_m": 2808.0,
  "relief_low_stop_m": -1985.5,
  "river_count_source": 159,

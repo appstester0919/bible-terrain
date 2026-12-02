@@ -182,6 +182,30 @@ export async function boot() {
     btn.textContent = on ? `地形 exaggeration ${truth.terrain_exaggeration}` : '地形：關';
     refreshElevation();
   });
+  // 金字塔 on/off: swap the whole terrain+relief+hillshade between the REAL
+  // DEM pyramid (z11 = 76 m/px, z12 = 38 m/px) and the OLD flat z10 sheet
+  // (152.87 m/px stretched over every zoom).  The flat side is the
+  // "magnifying glass" behaviour that made most of the map look smooth.
+  toggle('btn-pyramid', (on, btn) => {
+    const terr = map.getTerrain();
+    const exag = terr && terr.exaggeration ? terr.exaggeration : truth.terrain_exaggeration;
+    if (on) {
+      map.setTerrain({source: 'dem', exaggeration: exag});
+      map.setLayoutProperty('relief', 'visibility', 'visible');
+      map.setLayoutProperty('hillshade', 'visibility', 'visible');
+      map.setLayoutProperty('relief_flat', 'visibility', 'none');
+      map.setLayoutProperty('hillshade_flat', 'visibility', 'none');
+    } else {
+      map.setTerrain({source: 'dem_flat', exaggeration: exag});
+      map.setLayoutProperty('relief', 'visibility', 'none');
+      map.setLayoutProperty('hillshade', 'visibility', 'none');
+      map.setLayoutProperty('relief_flat', 'visibility', 'visible');
+      map.setLayoutProperty('hillshade_flat', 'visibility', 'visible');
+    }
+    btn.textContent = on ? '金字塔：開（真 z11/z12）' : '金字塔：關（只有 z10）';
+    refreshElevation();
+  });
+
   toggle('btn-hillshade', (on) => {
     map.setLayoutProperty('hillshade', 'visibility', on ? 'visible' : 'none');
   });

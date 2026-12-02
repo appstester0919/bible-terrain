@@ -73,8 +73,25 @@ function finish(cdp) {
   const truth = boot.truth;
 
   // --- style / sources / tiles / elevation ---------------------------------
+  // A handful of real pyramid tiles per level, read from disk, so the
+  // browser can prove the colour DEM is byte-identical on land.
+  const PYR_TILES = (() => {
+    const out = {};
+    for (const lv of ['11', '12']) {
+      const dir = path.join(__dirname, '..', '..', 'data', 'tiles_pyramid', lv);
+      try {
+        const names = fs.readdirSync(dir).filter(f => f.endsWith('.png')).sort();
+        // spread the sample across the level instead of taking the first few
+        const step = Math.max(1, Math.floor(names.length / 4));
+        out[lv] = names.filter((_, i) => i % step === 0).slice(0, 4);
+      } catch (e) { out[lv] = []; }
+    }
+    return out;
+  })();
+
   const core = await cdp.evaluate(`(async () => {
     const map = window.map, st = window.__mlview;
+    const PYR_TILES = ${JSON.stringify(PYR_TILES)};
     const style = map.getStyle();
     const layers = (style.layers || []).map(l => l.id);
     const src = style.sources || {};
@@ -84,6 +101,26 @@ function finish(cdp) {
       .map(e => ({file: e.name.split('/').pop(), status: e.responseStatus}));
     const demcTiles = res.filter(e => e.name.includes('/data/maplibre/demc/') && e.name.endsWith('.png'))
       .map(e => ({file: e.name.split('/').pop(), status: e.responseStatus}));
+    // The REAL DEM pyramid: data/tiles_pyramid/{z}/{x}_{y}.png.  These are the
+    // requests that prove the map is no longer magnifying a single z10 sheet.
+    const pyrTiles = res.filter(e => e.name.includes('/data/tiles_pyramid/') && e.name.endsWith('.png'))
+      .map(e => ({url: e.name.split('/').slice(-3).join('/'), status: e.responseStatus}));
+    const pyrLevels = {};
+    for (const t of pyrTiles) {
+      const lv = (t.url.split('/')[1] || '?');
+      pyrLevels[lv] = pyrLevels[lv] || {n: 0, bad: 0};
+      pyrLevels[lv].n++;
+      if (t.status !== 200) pyrLevels[lv].bad++;
+    }
+    const pyrDemc = res.filter(e => e.name.includes('/data/maplibre/demc_pyramid/') && e.name.endsWith('.png'))
+      .map(e => ({url: e.name.split('/').slice(-3).join('/'), status: e.responseStatus}));
+    const pyrDemcLevels = {};
+    for (const t of pyrDemc) {
+      const lv = (t.url.split('/')[1] || '?');
+      pyrDemcLevels[lv] = pyrDemcLevels[lv] || {n: 0, bad: 0};
+      pyrDemcLevels[lv].n++;
+      if (t.status !== 200) pyrDemcLevels[lv].bad++;
+    }
 
     const terrain = map.getTerrain ? map.getTerrain() : null;
     const h = st.truth.hermon;
@@ -117,6 +154,7 @@ function finish(cdp) {
     const waterTile = {x: 612, y: 417};   // Dead Sea
     const landTile = {x: 613, y: 415};    // dry Negev
     let tileCmp = null;
+    const pyrCmp = [];
     try {
       const wm = await loadCanvas('data/water.png');
       const demW = await loadCanvas('data/tiles/' + waterTile.x + '_' + waterTile.y + '.png');
@@ -150,6 +188,31 @@ function finish(cdp) {
       tileCmp = {waterTile, landTile, maskWater, sentinelPx, landIdentical, landChanged,
                  landTileIdentical, landTileTotal,
                  demWaterElev: decodeElev(demW.data, 0)};
+
+      // The pyramid levels: every LAND pixel must be byte-identical to the
+      // real DEM tile and every changed pixel must be exactly the water
+      // sentinel.  This is the mechanical proof that the higher-resolution
+      // colour DEM is the SAME data as the higher-resolution DEM.
+      for (const lv of Object.keys(PYR_TILES)) {
+        let changed = 0, nonSentinel = 0, tiles = 0, sentinelHits = 0;
+        try {
+          for (const nm of PYR_TILES[lv]) {
+            const a = await loadCanvas('data/tiles_pyramid/' + lv + '/' + nm);
+            const b = await loadCanvas('data/maplibre/demc_pyramid/' + lv + '/' + nm);
+            tiles++;
+            for (let k = 0; k < a.w * a.h; k++) {
+              const i = k * 4;
+              if (a.data[i] === b.data[i] && a.data[i + 1] === b.data[i + 1] &&
+                  a.data[i + 2] === b.data[i + 2]) continue;
+              changed++;
+              const e = decodeElev(b.data, i);
+              if (Math.abs(e - st.truth.demc_sentinel_m) < 1.5) sentinelHits++;
+              else nonSentinel++;
+            }
+          }
+        } catch (e) { st.errors.push('pyr cmp z' + lv + ': ' + e.message); }
+        pyrCmp.push({level: lv, changed, nonSentinel, tiles, sentinelHits});
+      }
     } catch (e) { st.errors.push('tile compare: ' + e.message); }
 
 const reliefLayer = (style.layers || []).find(l => l.id === 'relief');
@@ -161,7 +224,15 @@ const reliefLayer = (style.layers || []).find(l => l.id === 'relief');
       layerSources: Object.fromEntries((style.layers || []).map(l => [l.id, l.source || null])),
       layerOrder: (style.layers || []).map(l => l.id),
       sourceTypes: Object.fromEntries(Object.entries(src).map(([k, v]) => [k, v.type])),
-      demTiles, demcTiles,
+      demTiles, demcTiles, pyrDemcTiles: pyrDemc, pyrTiles, pyrLevels, pyrDemcLevels, pyrCmp,
+      sourceDefs: (() => {
+        const o = {};
+        for (const [k, v] of Object.entries(src)) {
+          o[k] = {type: v.type, tiles: v.tiles || null, minzoom: v.minzoom, maxzoom: v.maxzoom,
+                  encoding: v.encoding || null};
+        }
+        return o;
+      })(),
       terrainSource: terrain ? terrain.source : null,
       exaggeration: terrain ? terrain.exaggeration : null,
       elevRaw, exaggerationApplied: ex,
@@ -244,11 +315,17 @@ const reliefLayer = (style.layers || []).find(l => l.id === 'relief');
   ok('every DEM tile request returned 200',
      core.demTiles.length > 0 && core.demTiles.every(x => x.status === 200),
      core.demTiles.map(x => `${x.file}:${x.status}`).join(','));
+  // The colour DEM the map actually paints from is now the PYRAMID colour
+  // DEM (data/maplibre/demc_pyramid/{z}/...), because that is what the demc
+  // source points at.  The flat data/maplibre/demc/ tiles are only used by
+  // the "pyramid off" control, so they are not expected to be loaded while
+  // the pyramid is on.
+  const pyrDemcAll = core.pyrDemcTiles || [];
   ok('MapLibre requested the derived colour-DEM tiles',
-     core.demcTiles.length > 0, core.demcTiles.slice(0, 6).map(x => x.file).join(','));
+     pyrDemcAll.length > 0, pyrDemcAll.slice(0, 6).map(x => x.url).join(','));
   ok('every colour-DEM tile request returned 200',
-     core.demcTiles.length > 0 && core.demcTiles.every(x => x.status === 200),
-     core.demcTiles.map(x => `${x.file}:${x.status}`).join(','));
+     pyrDemcAll.length > 0 && pyrDemcAll.every(x => x.status === 200),
+     pyrDemcAll.map(x => `${x.url}:${x.status}`).join(','));
 
   const expectedTile = `${t.hermon.tile_x}_${t.hermon.tile_y}.png`;
   ok('Mount Hermon z10 tile is in the requested set',
@@ -311,6 +388,96 @@ const reliefLayer = (style.layers || []).find(l => l.id === 'relief');
      core.siteCount === t.site_count, `${core.siteCount}/${t.site_count}`);
   ok('site layer is rendering into the loaded tiles',
      core.visibleSites > 0, `visible ${core.visibleSites}`);
+
+  // --- the real DEM pyramid -------------------------------------------------
+  const sd = core.sourceDefs || {};
+  ok('dem source maxzoom covers the pyramid (z12)',
+     sd.dem && sd.dem.maxzoom >= 12, JSON.stringify(sd.dem));
+  ok('dem source uses a {z} tile template',
+     !!(sd.dem && Array.isArray(sd.dem.tiles) && sd.dem.tiles.some(t => t.includes('{z}'))),
+     JSON.stringify(sd.dem && sd.dem.tiles));
+  ok('demc (colour DEM) source also uses the {z} pyramid template',
+     !!(sd.demc && Array.isArray(sd.demc.tiles) && sd.demc.tiles.some(t => t.includes('{z}'))),
+     JSON.stringify(sd.demc && sd.demc.tiles));
+  ok('the flat z10 control source is still present (for on/off comparison)',
+     !!(sd.dem_flat && sd.dem_flat.maxzoom === 10) && !!(sd.demc_flat && sd.demc_flat.maxzoom === 10),
+     JSON.stringify([sd.dem_flat, sd.demc_flat]));
+
+  const lv = t.pyramid_levels || {};
+  ok('pyramid levels z10/z11/z12 are recorded in truth.json',
+     !!lv['10'] && !!lv['11'] && !!lv['12'], JSON.stringify(Object.keys(lv)));
+  ok('z11 has a full tile set (209 tiles)', lv['11'] && lv['11'].tiles === 209,
+     lv['11'] ? String(lv['11'].tiles) : 'missing');
+  ok('z12 has a full tile set (777 tiles)', lv['12'] && lv['12'].tiles === 777,
+     lv['12'] ? String(lv['12'].tiles) : 'missing');
+  ok('z11 really is finer than z10 (about 76 m/px vs 129 m/px here)',
+     lv['11'] && lv['10'] && lv['11'].meters_per_pixel < lv['10'].meters_per_pixel * 0.75,
+     lv['11'] ? `${lv['11'].meters_per_pixel} vs ${lv['10'].meters_per_pixel}` : 'missing');
+  ok('z12 really is finer than z11',
+     lv['12'] && lv['11'] && lv['12'].meters_per_pixel < lv['11'].meters_per_pixel * 0.75,
+     lv['12'] ? `${lv['12'].meters_per_pixel} vs ${lv['11'].meters_per_pixel}` : 'missing');
+
+  // MapLibre must have ACTUALLY requested the higher levels, otherwise the
+  // pyramid is on disk but the map is still magnifying the z10 sheet.
+  ok('MapLibre requested z11 pyramid DEM tiles',
+     !!(core.pyrLevels && core.pyrLevels['11'] && core.pyrLevels['11'].n > 0),
+     JSON.stringify(core.pyrLevels));
+  ok('every requested z11 pyramid DEM tile returned 200',
+     !!(core.pyrLevels && core.pyrLevels['11']) && core.pyrLevels['11'].bad === 0,
+     JSON.stringify(core.pyrLevels && core.pyrLevels['11']));
+  ok('MapLibre requested z12 pyramid DEM tiles',
+     !!(core.pyrLevels && core.pyrLevels['12'] && core.pyrLevels['12'].n > 0),
+     JSON.stringify(core.pyrLevels));
+  ok('every requested z12 pyramid DEM tile returned 200',
+     !!(core.pyrLevels && core.pyrLevels['12']) && core.pyrLevels['12'].bad === 0,
+     JSON.stringify(core.pyrLevels && core.pyrLevels['12']));
+  ok('MapLibre requested the pyramid colour DEM too',
+     !!(core.pyrDemcLevels && Object.keys(core.pyrDemcLevels).some(k => k !== '10' && core.pyrDemcLevels[k].n > 0)),
+     JSON.stringify(core.pyrDemcLevels));
+
+  for (const c of (core.pyrCmp || [])) {
+    ok(`z${c.level} colour DEM land pixels are byte-identical to the z${c.level} DEM`,
+       c.tiles > 0 && c.nonSentinel === 0,
+       `${c.tiles} tiles, ${c.changed} changed px, ${c.nonSentinel} not the sentinel`);
+  }
+
+  // --- the on/off comparison control ----------------------------------------
+  const ctl = await cdp.evaluate(`(async () => {
+    const st = window.__mlview; const before = st.errors.length;
+    const btn = document.getElementById('btn-pyramid');
+    if (!btn) return {found: false};
+    const readTerr = () => { const t = window.map.getTerrain(); return t ? t.source : null; };
+    const readVis = (id) => {
+      const l = window.map.getLayoutProperty(id, 'visibility');
+      return l === undefined ? 'visible' : l;
+    };
+    const state = () => ({terrain: readTerr(),
+                          relief: readVis('relief'), hillshade: readVis('hillshade'),
+                          reliefFlat: readVis('relief_flat'), hillshadeFlat: readVis('hillshade_flat')});
+    const on = state();
+    btn.click();
+    await new Promise(r => setTimeout(r, 2500));
+    const off = state();
+    btn.click();
+    await new Promise(r => setTimeout(r, 2500));
+    const back = state();
+    return {found: true, on, off, back, label: btn.textContent,
+            newErrors: st.errors.slice(before).slice(0, 4)};
+  })()`);
+  ok('the pyramid on/off control exists', ctl.found === true);
+  ok('the control starts on the real pyramid',
+     ctl.on && ctl.on.terrain === 'dem' && ctl.on.relief === 'visible' && ctl.on.reliefFlat === 'none',
+     JSON.stringify(ctl.on));
+  ok('switching the control off switches terrain AND painting to the flat z10 DEM',
+     ctl.off && ctl.off.terrain === 'dem_flat' && ctl.off.relief === 'none' &&
+     ctl.off.reliefFlat === 'visible' && ctl.off.hillshadeFlat === 'visible',
+     JSON.stringify(ctl.off));
+  ok('switching the control back on restores the pyramid',
+     ctl.back && ctl.back.terrain === 'dem' && ctl.back.relief === 'visible' &&
+     ctl.back.reliefFlat === 'none',
+     JSON.stringify(ctl.back));
+  ok('the on/off control raises no runtime errors',
+     ctl.newErrors && ctl.newErrors.length === 0, JSON.stringify(ctl.newErrors));
 
   // --- globe projection -----------------------------------------------------
   const globe = await cdp.evaluate(`(async () => {
