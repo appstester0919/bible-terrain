@@ -166,17 +166,25 @@ def main():
     RELIEF_STOPS = [
         (round(emin, 1), "#2f4a3a"),    # deepest land in the DEM (carved channel)
         (LAND_LOW_STOP_M, "#3f5f4a"),   # Dead Sea / Jordan valley floor
+        (-300.0, "#456a4c"),            # Jordan valley floor (Jericho ~ -340 m)
+        (-200.0, "#4b7350"),
+        (-100.0, "#52784a"),
         (0.0,    "#5d7f52"),
-        (200.0,  "#6f8f4f"),
-        (400.0,  "#839a53"),
-        (600.0,  "#97a35f"),
-        (800.0,  "#a9a874"),
-        (1000.0, "#bcb489"),
-        (1200.0, "#cdbb98"),
-        (1400.0, "#d9c7a8"),
-        (1600.0, "#e0d3bb"),
-        (1900.0, "#ece4d2"),
-        (2200.0, "#f4efe2"),
+        (25.0,   "#658a52"),
+        (50.0,   "#6d904c"),
+        (100.0,  "#74964f"),
+        (150.0,  "#7d9c52"),
+        (200.0,  "#83a053"),
+        (300.0,  "#8fa95e"),
+        (400.0,  "#9bb269"),
+        (600.0,  "#a9ba78"),
+        (800.0,  "#b7c387"),
+        (1000.0, "#c3ca9a"),
+        (1200.0, "#cfd1ae"),
+        (1400.0, "#dbd8c2"),
+        (1600.0, "#e6dfd2"),
+        (1900.0, "#efe7dc"),
+        (2200.0, "#f5efe6"),
         (2500.0, "#fbf8f1"),
         (emax,   "#ffffff"),
     ]
@@ -401,8 +409,9 @@ def main():
                 "paint": {
                     "hillshade-method": "combined",
                     "hillshade-illumination-direction": 315,
-                    "hillshade-exaggeration": 0.6,
-                    "hillshade-shadow-color": "#16222e",
+                    # 1 is the MapLibre maximum for this property.
+                    "hillshade-exaggeration": 1,
+                    "hillshade-shadow-color": "#101c28",
                     "hillshade-highlight-color": "#fffaf0",
                     "hillshade-accent-color": "#6b7280",
                 },
