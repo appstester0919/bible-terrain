@@ -51,42 +51,60 @@ run() {
 
 if [[ "${1:-}" == "--dry-run" ]]; then
   echo "would build tiles x=${TILE_X0}..${TILE_X1} y=${TILE_Y0}..${TILE_Y1}"
-  echo "stages: write_heightmap derive_geo water_v12 site_holes carve_water water_shore shore_local_fix hk_overlay align_check site_audit"
+  echo "stages:"
+  echo "   1  write_heightmap  DEM from the committed tiles"
+  echo "   2  derive_geo       geo frame + site pixels"
+  echo "   3  water_v12        water / coastline / rivers"
+  echo "   4  site_holes       site pads"
+  echo "   5  carve_water      carve the water into the DEM"
+  echo "   6  water_shore      shoreline geometry"
+  echo "   7  shore_local_fix  local shoreline repair"
+  echo "   8  hk_overlay       Hong Kong overlay frame"
+  echo "   9  align_check      alignment diagnostic"
+  echo "  10  site_audit       site marker audit"
+  echo "  11  maplibre_assets  the MapLibre style + the colour-DEM pyramid"
+  echo "                       (this stage BOOTSTRAPS the pyramid: it fetches"
+  echo "                        the z11/z12 DEM levels if they are missing and"
+  echo "                        reuses what is on disk when ISRAEL3D_OFFLINE=1)"
+  echo "  12  water_iou        measure the water-mask IoU into truth.json"
   exit 0
 fi
 
-run "1/10  DEM from committed tiles  (tools/israel3d_write_heightmap.py)" \
+run "1/12  DEM from committed tiles  (tools/israel3d_write_heightmap.py)" \
   "$PY" -u tools/israel3d_write_heightmap.py --tiles "$TILE_X0" "$TILE_X1" "$TILE_Y0" "$TILE_Y1"
 
-run "2/10  geo frame + site pixels  (tools/israel3d_derive_geo.py)" \
+run "2/12  geo frame + site pixels  (tools/israel3d_derive_geo.py)" \
   "$PY" -u tools/israel3d_derive_geo.py
 
-run "3/10  water / coastline / rivers  (tools/israel3d_water_v12.py)" \
+run "3/12  water / coastline / rivers  (tools/israel3d_water_v12.py)" \
   "$PY" -u tools/israel3d_water_v12.py
 
-run "4/10  site pads  (tools/israel3d_site_holes.py)" \
+run "4/12  site pads  (tools/israel3d_site_holes.py)" \
   "$PY" -u tools/israel3d_site_holes.py
 
-run "5/10  carve water into the DEM  (tools/israel3d_carve_water.py)" \
+run "5/12  carve water into the DEM  (tools/israel3d_carve_water.py)" \
   "$PY" -u tools/israel3d_carve_water.py
 
-run "6/10  shoreline geometry  (tools/israel3d_water_shore.py)" \
+run "6/12  shoreline geometry  (tools/israel3d_water_shore.py)" \
   "$PY" -u tools/israel3d_water_shore.py
 
-run "7/10  local shoreline repair  (tools/israel3d_shore_local_fix.py)" \
+run "7/12  local shoreline repair  (tools/israel3d_shore_local_fix.py)" \
   "$PY" -u tools/israel3d_shore_local_fix.py
 
-run "8/10  Hong Kong overlay frame  (tools/israel3d_hk_overlay.py)" \
+run "8/12  Hong Kong overlay frame  (tools/israel3d_hk_overlay.py)" \
   "$PY" -u tools/israel3d_hk_overlay.py
 
-run "9/10  alignment diagnostic  (tools/israel3d_align_check.py)" \
+run "9/12  alignment diagnostic  (tools/israel3d_align_check.py)" \
   "$PY" -u tools/israel3d_align_check.py
 
-run "10/11 site marker audit  (tools/israel3d_site_audit.py)" \
+run "10/12 site marker audit  (tools/israel3d_site_audit.py)" \
   "$PY" -u tools/israel3d_site_audit.py
 
-run "11/11 MapLibre map-view assets  (tools/israel3d_maplibre_assets.py)" \
+run "11/12 MapLibre map-view assets  (tools/israel3d_maplibre_assets.py)" \
   "$PY" -u tools/israel3d_maplibre_assets.py
+
+run "12/12 water-mask IoU into truth.json  (tools/israel3d_water_iou.py)" \
+  "$PY" -u tools/israel3d_water_iou.py
 
 echo ""
 echo "BUILD_OK"

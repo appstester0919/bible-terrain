@@ -1,15 +1,73 @@
 # bible terrain — 以色列 3D 聖經地形地圖
 
-Static, build-free web app rendering real DEM terrain of Israel in Three.js with a
-free-flight aerial camera, 16 clickable biblical site markers, a **metric-correct
-Hong Kong overlay** for size comparison, a **2D top-down map mode**, and **touch /
-6-axis gyroscope flight controls for phones and tablets**.
+Static, build-free web app rendering real DEM terrain of Israel with **two parallel
+views** over the same data:
 
-No CDN, no npm, no network at runtime: three.js is vendored in `vendor/`.
+* **`index.html` — the Three.js flight view.** A free-flight aerial camera, 16
+  clickable biblical site markers, a **metric-correct Hong Kong overlay** for size
+  comparison, a **2D top-down map mode**, and **touch / 6-axis gyroscope flight
+  controls** for phones and tablets.
+* **`map.html` — the MapLibre GL JS map view.** The same terrain as a pannable,
+  rotatable, pitchable map with hypsometric colour relief, directional hillshade,
+  elevation-aware rivers, site labels and a **real z10/z11/z12 DEM pyramid** so the
+  ground keeps its detail as you zoom in.
+
+The two views link to each other and **carry the position you are looking at**, so
+you can fly to a spot in 3D and open the map on exactly that spot (and back).
+
+No CDN, no npm, no network at runtime: three.js and MapLibre are vendored in
+`vendor/`.
 
 Live site: <https://appstester0919.github.io/bible-terrain/>
+Map view: <https://appstester0919.github.io/bible-terrain/map.html>
 
 ## Features
+
+### 0. Two views, one dataset, and a real DEM pyramid
+
+**The DEM pyramid.** A `raster-dem` source whose `maxzoom` equals the only zoom
+level it actually has on disk makes MapLibre *magnify* one raster over every zoom:
+the stretched pixel grid reads as fake detail near the camera and the far field
+turns smooth. That was the "some areas have detail and some do not" complaint.
+
+The map view therefore ships a real pyramid:
+
+| level | resolution | tiles | purpose |
+|---|---|---|---|
+| z10 | 152.87 m/px | 45 | the base level (also the Three.js heightmap source) |
+| z11 | ~76 m/px | 209 | mid zoom |
+| z12 | ~38 m/px | 777 | close zoom |
+
+* `data/tiles_pyramid/{z}/{x}_{y}.png` — the **real** terrarium DEM. z11/z12 come
+  from the same upstream as the committed z10 tiles (the z10 tiles are
+  byte-identical to `elevation-tiles-prod` terrarium tiles), so the provenance
+  stays single. z10 is copied verbatim, never re-encoded.
+* `data/maplibre/demc_pyramid/{z}/{x}_{y}.png` — the **derived colour DEM**. Every
+  LAND pixel keeps the source bytes **verbatim** (re-encoding would round to whole
+  metres and lose the 1/256 m fraction); only water pixels get the `-3000`
+  sentinel, so the hypsometric ramp has a sharp water step instead of a blend.
+  The z11/z12 water mask is rasterised from `data/water_vector.json`, which matches
+  the z10 `data/water.png` mask at **IoU 0.9897** — measured, not asserted:
+  `python3 tools/israel3d_water_iou.py` recomputes it on the committed z10 grid
+  and writes the result into `data/maplibre/truth.json`
+  (`water_mask_iou_vs_z10`); `--check` fails if the committed number drifts.
+
+**The on/off control.** The map view keeps a **金字塔** button. OFF shows the old
+behaviour (the single z10 sheet, stretched); ON shows the real pyramid. It
+switches the terrain source *and* the relief/hillshade layers together, so the
+comparison is honest and you can flip between them on one page.
+
+**The two-way link.** `index.html` has a **→ 地圖視圖** button and `map.html` has a
+**← 3D 飛行視圖** link. Both carry `?lat=&lon=`, so the position survives the round
+trip. The 3D app recomputes the link as the camera moves.
+
+Both ends use the **same convention**: the point carried is the ground under
+the **centre of the screen** (the 3D app's `lookAt()`), not the camera
+position — the camera sits above and behind that point, ~14 km away at the boot
+altitude, so carrying the camera position opened the map on the wrong place.
+The 3D app lands with `setLookAtView()`, which solves for the camera position
+whose central ray hits the requested point, so a 3D → map → 3D round trip
+returns to the same view instead of drifting.
 
 ### 1. Hong Kong overlay (metric-correct, tiled over the whole map)
 Press the **香港地圖** button (or `M`) to tile a semi-transparent, true-scale
@@ -165,10 +223,23 @@ or vertical exaggeration — which the previous algebraic derivation did not
 
 | data | source | licence |
 |---|---|---|
-| Terrain DEM | AWS Terrain Tiles (SRTM), terrarium encoding, z=10, tiles x 610-614 / y 412-418 | AWS Open Data |
+| Terrain DEM | AWS Terrain Tiles (SRTM), terrarium encoding, z=10, tiles x 610-614 / y 410-418 | AWS Open Data |
+| DEM pyramid (z11, z12) | AWS `elevation-tiles-prod` terrarium, same upstream as the z10 tiles | AWS Open Data |
 | Hong Kong 18 districts | GADM-derived GeoJSON (`hk_districts.geojson`, cached in `data/cache/`) | GADM — free for non-commercial use, attribution required |
 | Water outlines / rivers | Natural Earth 10m, OSM waterways (cached in `data/cache/`) | Natural Earth (public domain), ODbL |
 | Biblical site coordinates | `data/sites.json` (elevation cross-checked against DEM) | — |
+
+## Deploying
+
+The GitHub Pages site for this repo is `build_type: legacy`: it serves the
+repository root of the `main` branch, and **nothing is built at deploy time**.
+So a change only exists online once it is committed **and pushed** — a local
+`http://127.0.0.1` run proves nothing about the public site.
+
+One command does the whole thing — push, wait for the Pages rebuild, check every
+asset answers 200, and run the browser suite against the **public URL**:
+
+    bash tools/israel3d_deploy.sh
 
 ## Run locally
 
@@ -182,9 +253,12 @@ then open <http://127.0.0.1:8765/>.
 
 | file | purpose |
 |---|---|
-| index.html | full-screen canvas + HUD, site panel, legend, scale bar, labels, mobile flight pad |
+| index.html | full-screen canvas + HUD, site panel, legend, scale bar, labels, mobile flight pad, **→ 地圖視圖** link |
 | app.js | terrain mesh, hypsometric colours, flight controls, markers, HK overlay, 2D mode, gyro input |
+| map.html | the MapLibre GL JS map view: control panel, **金字塔** on/off, **← 3D 飛行視圖** link |
+| map.js | MapLibre map: pyramid sources, colour relief, hillshade, elevation-aware rivers, site labels, HUD |
 | vendor/three.module.js | three.js r160 (vendored) |
+| vendor/maplibre/ | MapLibre GL JS (vendored, incl. the web worker) |
 | vendor/earcut.module.js | earcut 3.2.4 (vendored, polygon triangulation for water vectors) |
 | data/heightmap.png | 1280x2304 decoded DEM, 16-bit value packed in R/G (R = high byte, G = low byte) |
 | data/heightmap_water.png | the same DEM with the final water carve |
@@ -196,7 +270,20 @@ then open <http://127.0.0.1:8765/>.
 | data/hk_overlay_meta.json | image size, real-world size, tile world size, repeat and offset |
 | data/geo.json | world frame: bbox, world size in metres, centre latitude, metres-per-pixel |
 | data/tiles/ | the 45 source terrarium tiles (z=10, x 610–614 / y 410–418) used to build the heightmap |
+| data/tiles_pyramid/{10,11,12}/ | the real DEM pyramid (45 + 209 + 777 tiles) for the map view |
+| data/maplibre/demc_pyramid/{10,11,12}/ | the derived colour DEM per level (land bytes verbatim, water = -3000) |
+| data/maplibre/style.json | the MapLibre style: sources, layers, the hypsometric ramp |
+| data/maplibre/truth.json | machine-readable ground truth for the map view (levels, tile counts, resolution) |
+| data/maplibre/dem.tilejson, dem_flat.tilejson | TileJSON manifests for the two DEM sheets (pyramid and the flat z10 control). The style embeds the tile templates itself, so nothing in the page loads these — they are the published metadata for the tile sets, and they are regenerated by the build. |
+| data/maplibre/rivers.geojson | the river / wadi LineStrings (the human-readable river geometry). The map view draws `riverpts.geojson` instead, because a MapLibre LINE layer does not sample the terrain and would be clipped by the relief; `rivers.geojson` is kept as the published vector source. |
+| data/maplibre/riverpts.geojson | the densified river point chain the map actually draws (114 959 points, width interpolated per zoom) |
+| data/maplibre/sites.geojson | the 16 site points, with their published elevations |
+| data/maplibre/demc/, demc_pyramid/{10,11,12}/ | the derived colour DEM per level (land bytes verbatim, water = -3000) |
 | tools/israel3d_build.sh | **the** build chain — runs every stage below in order |
+| tools/israel3d_fetch_dem_pyramid.py | fetches the z11/z12 DEM levels (z10 is copied verbatim) |
+| tools/israel3d_maplibre_assets.py | generates the MapLibre style + the whole colour-DEM pyramid |
+| tools/israel3d_deploy.sh | push → wait for the Pages rebuild → verify the PUBLIC site |
+| tools/verify/run_all.sh | the browser regression suites (landscape / hermon / gyro / maplibre / robustness) |
 | tools/israel3d_write_heightmap.py | tiles → heightmap.png + elev.json (the DEM) |
 | tools/israel3d_derive_geo.py | elev.json → geo.json + sites_pixel.json |
 | tools/ | the rest of the reproducible build scripts (water vector, site holes, carve, shore, HK overlay, diagnostics) |
@@ -223,6 +310,11 @@ there is no second place where the grid size or the world size is written down:
 | 8 | HK overlay | `tools/israel3d_hk_overlay.py` | `data/hk_overlay_meta.json` |
 | 9 | Alignment | `tools/israel3d_align_check.py` | diagnostic report (geo↔pixel mapping) |
 | 10 | Site audit | `tools/israel3d_site_audit.py` | diagnostic report (markers vs water) |
+| 11 | MapLibre assets | `tools/israel3d_maplibre_assets.py` | `data/maplibre/style.json`, `truth.json`, `demc_pyramid/{10,11,12}/` (and the z11/z12 DEM itself, if it is not on disk yet) |
+| 12 | Water-mask IoU | `tools/israel3d_water_iou.py` | `data/maplibre/truth.json` → `water_mask_iou_vs_z10` |
+
+Stage 11 bootstraps the DEM pyramid: if `data/tiles_pyramid/` is missing it fetches
+it (needs network once); with `ISRAEL3D_OFFLINE=1` it reuses the tiles on disk.
 
 The DEM grid is defined **once**, by the tile window in `tools/israel3d_build.sh`:
 

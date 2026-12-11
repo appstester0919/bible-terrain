@@ -100,7 +100,11 @@ export async function boot() {
   const haveSpot = isFinite(qLat) && isFinite(qLon) &&
                    qLat > truth.bbox.lat_min - 0.2 && qLat < truth.bbox.lat_max + 0.2 &&
                    qLon > truth.bbox.lon_min - 0.2 && qLon < truth.bbox.lon_max + 0.2;
-  const startCenter = haveSpot ? [qLon, qLat] : [truth.hermon.lon, truth.hermon.lat];
+  // Clamp to the real bbox: maxBounds is bbox +-0.08, so an unclamped
+  // coordinate would open the map there and then snap back a moment later.
+  const clLat = Math.max(truth.bbox.lat_min, Math.min(truth.bbox.lat_max, qLat));
+  const clLon = Math.max(truth.bbox.lon_min, Math.min(truth.bbox.lon_max, qLon));
+  const startCenter = haveSpot ? [clLon, clLat] : [truth.hermon.lon, truth.hermon.lat];
 
   const map = new maplibregl.Map({
     container: 'map',
@@ -119,11 +123,33 @@ export async function boot() {
   state.truth = truth;
 
   map.on('error', (e) => {
-    state.errors.push('maperror: ' + (e && e.error ? e.error.message : String(e)));
+    const msg = (e && e.error ? e.error.message : String(e)) || '';
+    state.errors.push('maperror: ' + msg);
+    // A missing tile leaves a hole in the terrain with no visible sign.  Count
+    // them so the HUD can say so, instead of the user thinking the map is broken.
+    if (/tile|404|Failed to load/i.test(msg)) {
+      state.tileErrors = (state.tileErrors || 0) + 1;
+      setText('state', `地圖已載入（${state.tileErrors} 張圖磚失敗）`);
+    }
+    // A STYLE that will not load is fatal, and it does NOT reject boot() -
+    // MapLibre fetches the style itself, so the promise resolves normally and
+    // the user would stare at an empty canvas with no explanation.  Show the
+    // real message instead.
+    if (/style/i.test(msg) && !state.styleFailed) {
+      state.styleFailed = true;
+      setText('state', '初始化失敗');
+      showFatal('載入失敗（地圖樣式未能載入）', msg);
+    }
   });
   map.on('load', () => {
     state.loaded = true;
     setText('state', '地圖已載入');
+    // Now that the style exists, apply the toggle state saved from a previous
+    // visit (the pyramid/terrain/projection switches).
+    for (const fn of restoreQueue) {
+      try { fn(); } catch (e) { state.errors.push('restore: ' + (e && e.message || e)); }
+    }
+    restoreQueue.length = 0;
     refreshElevation();
   });
   map.on('idle', () => { state.idleCount = (state.idleCount || 0) + 1; });
@@ -188,6 +214,21 @@ export async function boot() {
   map.addControl(new maplibregl.ScaleControl({maxWidth: 120, unit: 'metric'}), 'bottom-left');
 
   // --- controls -----------------------------------------------------------
+  // Toggle state is remembered across reloads: a user who deliberately turned
+  // the pyramid OFF (or the globe ON) expects that view to still be there.
+  const LS_KEY = 'bible-terrain-map-view';
+  function loadSaved() {
+    try { return JSON.parse(localStorage.getItem(LS_KEY) || '{}') || {}; }
+    catch (e) { return {}; }
+  }
+  function saveToggles(v) {
+    try { localStorage.setItem(LS_KEY, JSON.stringify(v)); } catch (e) { /* private mode */ }
+  }
+  const saved = loadSaved();
+  // Restoring a toggle calls setTerrain()/setLayoutProperty(), and MapLibre
+  // throws if the style is not loaded yet — so the restore is QUEUED and run
+  // after the 'load' event, not applied inline here.
+  const restoreQueue = [];
   const toggle = (id, onToggle) => {
     const btn = document.getElementById(id);
     if (!btn) return;
@@ -195,7 +236,17 @@ export async function boot() {
       const next = btn.getAttribute('aria-pressed') !== 'true';
       btn.setAttribute('aria-pressed', String(next));
       onToggle(next, btn);
+      const v = loadSaved();
+      v[id] = next;
+      saveToggles(v);
     });
+    if (Object.prototype.hasOwnProperty.call(saved, id)) {
+      const want = !!saved[id];
+      if (btn.getAttribute('aria-pressed') !== String(want)) {
+        btn.setAttribute('aria-pressed', String(want));
+        restoreQueue.push(() => onToggle(want, btn));
+      }
+    }
   };
 
   toggle('btn-terrain', (on, btn) => {
@@ -225,6 +276,9 @@ export async function boot() {
       map.setLayoutProperty('hillshade_flat', 'visibility', 'visible');
     }
     btn.textContent = on ? '金字塔：開（真 z11/z12）' : '金字塔：關（只有 z10）';
+    // The new terrain source is not loaded yet, so queryTerrainElevation()
+    // would answer from the OLD tiles (or 0).  Re-read once the map is idle.
+    map.once('idle', refreshElevation);
     refreshElevation();
   });
 
@@ -273,7 +327,23 @@ export async function boot() {
   return map;
 }
 
+// A blank map with the words "初始化失敗" tells the user nothing about what
+// went wrong, and the failure is usually a 404 or a CORS/MIME problem on one
+// asset — exactly the things that need to be visible to be fixable.
+function showFatal(title, detail) {
+  const box = document.createElement('div');
+  box.id = 'fatal-box';
+  box.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);' +
+    'background:#2a1a1a;color:#ff9a9a;border:1px solid #6b3030;border-radius:10px;' +
+    'padding:16px 18px;max-width:min(760px,88vw);max-height:70vh;overflow:auto;' +
+    'font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;z-index:999;white-space:pre-wrap';
+  box.textContent = title + '\n\n' + detail;
+  document.body.appendChild(box);
+}
+
 boot().catch((e) => {
-  state.errors.push('boot: ' + (e && e.stack || String(e)));
+  const detail = (e && e.stack) || String(e);
+  state.errors.push('boot: ' + detail);
   setText('state', '初始化失敗');
+  showFatal('載入失敗（地圖未能初始化）', detail);
 });

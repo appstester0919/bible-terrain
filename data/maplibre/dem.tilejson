@@ -5,14 +5,14 @@
   36.2109375,
   33.7243396617476
  ],
- "description": "z10 terrarium-encoded SRTM-derived DEM tiles, x 610..614 y 410..418. decode = (R*256 + G + B/256) - 32768",
+ "description": "z10-z12 terrarium-encoded SRTM-derived DEM tiles. decode = (R*256 + G + B/256) - 32768. The z10 level is a verbatim copy of the committed source tiles; z11 and z12 come from the same upstream (elevation-tiles-prod).",
  "encoding": "terrarium",
- "maxzoom": 10,
+ "maxzoom": 12,
  "minzoom": 10,
- "name": "BibleTerrain3D DEM (terrarium)",
+ "name": "BibleTerrain3D DEM pyramid (terrarium)",
  "scheme": "tms",
  "tilejson": "2.2.0",
  "tiles": [
-  "data/tiles/{x}_{y}.png"
+  "data/tiles_pyramid/{z}/{x}_{y}.png"
  ]
 }

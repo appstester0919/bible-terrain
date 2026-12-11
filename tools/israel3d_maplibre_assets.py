@@ -56,10 +56,15 @@ Outputs (all committed):
   data/maplibre/style.json        MapLibre style: dem + demc sources,
                                   color-relief / hillshade / rivers / sites
                                   layers and the terrain block
-  data/maplibre/dem.tilejson      TileJSON for the existing DEM (terrarium)
+  data/maplibre/dem.tilejson      TileJSON for the DEM pyramid (terrarium)
+  data/maplibre/dem_flat.tilejson TileJSON for the flat z10 comparison sheet
   data/maplibre/demc/{x}_{y}.png  derived colour DEM (terrarium encoded)
   data/maplibre/sites.geojson     16 site points with published elevations
-  data/maplibre/rivers.geojson    river / wadi LineStrings (source of truth)
+  data/maplibre/rivers.geojson    river / wadi LineStrings (source of truth;
+                                  the map view draws the densified point
+                                  chain below instead, because a MapLibre
+                                  LINE layer does not sample the terrain
+                                  elevation and would be occluded by hills)
   data/maplibre/riverpts.geojson  densified river points for the circle layer
   data/maplibre/truth.json        mechanical cross-check values for the suite
 """
@@ -175,13 +180,37 @@ def main():
     grid_w = (tiles["x1"] - tiles["x0"] + 1) * 256
     grid_h = (tiles["y1"] - tiles["y0"] + 1) * 256
 
-    # --- TileJSON for the existing z10 terrarium tiles -------------------
-    tilejson = {
+    # --- TileJSON manifests ----------------------------------------------
+    # The DEM of record is now the PYRAMID (z10/z11/z12), not the single z10
+    # sheet, so the manifest has to describe the pyramid.  The old flat z10
+    # sheet is still shipped as the comparison control, so it gets its own
+    # manifest.  Both are generated from the same bounds, so a consumer that
+    # reads either one cannot be pointed at the wrong tiles.
+    pyramid_tilejson = {
         "tilejson": "2.2.0",
-        "name": "BibleTerrain3D DEM (terrarium)",
+        "name": "BibleTerrain3D DEM pyramid (terrarium)",
+        "description": (
+            "z%d-z%d terrarium-encoded SRTM-derived DEM tiles. "
+            "decode = (R*256 + G + B/256) - 32768. "
+            "The z10 level is a verbatim copy of the committed source tiles; "
+            "z11 and z12 come from the same upstream (elevation-tiles-prod)."
+            % (PYRAMID_ZOOMS[0], PYRAMID_ZOOMS[-1])
+        ),
+        "tiles": ["data/tiles_pyramid/{z}/{x}_{y}.png"],
+        "minzoom": PYRAMID_ZOOMS[0],
+        "maxzoom": PYRAMID_MAXZOOM,
+        "bounds": bounds,
+        "encoding": "terrarium",
+        "scheme": "tms",
+    }
+    flat_tilejson = {
+        "tilejson": "2.2.0",
+        "name": "BibleTerrain3D DEM flat z10 (terrarium) — comparison control",
         "description": (
             "z%d terrarium-encoded SRTM-derived DEM tiles, x %d..%d y %d..%d. "
-            "decode = (R*256 + G + B/256) - 32768"
+            "decode = (R*256 + G + B/256) - 32768. "
+            "This single level is what the map looked like before the pyramid; "
+            "the map view uses it as the OFF side of the on/off comparison."
             % (z, tiles["x0"], tiles["x1"], tiles["y0"], tiles["y1"])
         ),
         "tiles": ["data/tiles/{x}_{y}.png"],
@@ -756,7 +785,8 @@ def main():
             fh.write("\n")
         print("  wrote %s (%d bytes)" % (path, os.path.getsize(path)))
 
-    dump("dem.tilejson", tilejson)
+    dump("dem.tilejson", pyramid_tilejson)
+    dump("dem_flat.tilejson", flat_tilejson)
     dump("style.json", style)
     dump("sites.geojson", sites_geo)
     dump("rivers.geojson", rivers_geo)

@@ -400,6 +400,15 @@
   function currentGeo() {
     const a = window.__israel3d;
     if (!a || !a.state || !a.state.meta) return null;
+    // The anchor is the ground point under the CENTRE of the screen, not the
+    // camera position: the camera is above and behind that point, and at the
+    // boot altitude the two are ~14 km apart, so the map would open on the
+    // wrong place.  Fall back to the camera position if the look-at ray
+    // misses the terrain (e.g. looking at the horizon).
+    if (a.lookAt) {
+      const hit = a.lookAt();
+      if (hit && isFinite(hit.lat) && isFinite(hit.lon)) return hit;
+    }
     const g = a.state.meta.geo;
     const p = a.getCamera().position;
     const lon = g.lon_min + (p.x / g.world_width_m + 0.5) * (g.lon_max - g.lon_min);
@@ -407,26 +416,24 @@
     const lat = Math.atan(Math.sinh(my)) * 180 / Math.PI;
     return {lat: lat, lon: lon};
   }
-  let lastLat = null, lastLon = null;
+  let lastLatStr = null, lastLonStr = null;
   function refreshMapLink() {
     const el = document.getElementById('btn_mapview');
     if (!el) return;
     const g = currentGeo();
     if (!g) { el.href = 'map.html'; return; }
-    if (g.lat === lastLat && g.lon === lastLon) return;
-    lastLat = g.lat; lastLon = g.lon;
-    el.href = 'map.html?lat=' + g.lat.toFixed(5) + '&lon=' + g.lon.toFixed(5);
+    // Compare the ROUNDED strings, not the raw floats: the link only carries
+    // 5 decimals, so comparing full precision rewrote the href on nearly
+    // every tick while the camera moved, for a value that had not changed.
+    const latStr = g.lat.toFixed(5), lonStr = g.lon.toFixed(5);
+    if (latStr === lastLatStr && lonStr === lastLonStr) return;
+    lastLatStr = latStr; lastLonStr = lonStr;
+    el.href = 'map.html?lat=' + latStr + '&lon=' + lonStr;
   }
-  // The app exposes its handle once the scene is up; poll briefly for it.
-  let mapLinkTries = 0;
-  (function pollMapLink() {
-    refreshMapLink();
-    if (++mapLinkTries < 40 && !window.__israel3d) setTimeout(pollMapLink, 250);
-  })();
-  // ...and then keep it in step with the camera.  A one-off poll is not
-  // enough: the user flies somewhere and the link must point THERE, not at
-  // where the app happened to boot.  Only write when the value changed, so
-  // this stays cheap on a phone.
+  // Keep the link in step with the camera.  A one-off poll is not enough: the
+  // user flies somewhere and the link must point THERE, not at where the app
+  // happened to boot.  Only write when the value changed, so this stays cheap
+  // on a phone.
   setInterval(refreshMapLink, 500);
 
   // Coming back from the map view: fly to the position in the URL.
@@ -435,15 +442,33 @@
     const lat = parseFloat(q.get('lat'));
     const lon = parseFloat(q.get('lon'));
     if (!isFinite(lat) || !isFinite(lon)) return;
+    // The app has to download a 3.3 MB heightmap plus the vectors before it
+    // can accept a view change, and on a slow phone connection that can take
+    // longer than 15 s.  So the wait is generous (60 s) and, once the
+    // position has been applied, it is REMOVED from the URL — otherwise every
+    // reload would fly back to the stale arrival point instead of staying
+    // where the user actually is.
     let tries = 0;
     (function waitForApp() {
       const a = window.__israel3d;
-      if (a && a.setView) {
+      if (a && (a.setLookAtView || a.setView)) {
         const cam = a.getCamera();
-        a.setView(lon, lat, cam.position.y, -30, 0);
+        // The map sends the point it is SHOWING (the ground under the screen
+        // centre), so the arrival uses the same convention.  setLookAtView
+        // solves for the camera position whose central ray hits that point;
+        // setView (older build) would put the camera there and land the user
+        // ~38 km further on.
+        if (a.setLookAtView) a.setLookAtView(lon, lat, cam.position.y, -30, 0);
+        else a.setView(lon, lat, cam.position.y, -30, 0);
+        try {
+          const u = new URL(location.href);
+          u.searchParams.delete('lat');
+          u.searchParams.delete('lon');
+          history.replaceState(null, '', u.toString());
+        } catch (e) { /* ignore */ }
         return;
       }
-      if (++tries < 60) setTimeout(waitForApp, 250);
+      if (++tries < 240) setTimeout(waitForApp, 250);
     })();
   })();
 </script>

@@ -70,6 +70,15 @@
   "lon_min": 34.453125
  },
  "water_mask_height": 2304,
+ "water_mask_iou_vs_z10": {
+  "grid": "1280x2304 (the committed z10 colour-DEM grid)",
+  "intersection_px": 734986,
+  "iou": 0.9897,
+  "method": "both masks on the same Mercator grid as geo.json; the vector rasterised with the same row mapping as the DEM, holes punched out",
+  "union_px": 742598,
+  "vector_px": 737772,
+  "z10_mask_px": 739812
+ },
  "water_mask_width": 1280,
  "z": 10
 }

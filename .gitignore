@@ -17,3 +17,7 @@ node_modules/
 
 # ws module auto-installed by tools/verify/harness_lib.js on a fresh clone
 tools/verify/.verify-deps/
+
+# Python bytecode
+__pycache__/
+*.pyc

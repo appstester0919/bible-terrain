@@ -42,7 +42,16 @@ const WVEC_URL = 'data/water_vector.json';
 
 // Terrain exaggeration. Real 1:1 over a 274 km strip makes relief invisible from
 // the air, so heights are amplified for legibility while keeping metres honest.
-const VERT_EXAG = Number(new URLSearchParams(location.search).get('exag') ?? 3);
+// The ?exag= parameter is user-supplied (links get shared and truncated), so it
+// must be VALIDATED, not just parsed.  `Number('')` is 0 (a flat world) and
+// `Number('abc')` is NaN (a scene full of NaN positions -> a black screen),
+// and `?? 3` does not protect against either because it only fires when the
+// parameter is absent.
+const VERT_EXAG = (() => {
+  const raw = new URLSearchParams(location.search).get('exag');
+  const v = parseFloat(raw);
+  return (isFinite(v) && v > 0 && v <= 20) ? v : 3;
+})();
 const CLEARANCE = 50;          // never fly below terrain + 50 m
 // Mobile GPUs cannot afford the full 640x896 terrain (574k vertices) plus a
 // flat-shaded material, so the mesh is reduced on touch devices.
@@ -892,6 +901,18 @@ function enableGyro() {
     if (b) b.textContent = '感應器：開';
     if (!gyro.base) gyroCalibrate();
     toast('感應器已開啟：傾斜裝置即可飛行');
+    // The API can exist while no sensor ever delivers an event (some Android
+    // WebViews, desktop Chrome with sensors disabled).  Without this timeout
+    // the button would claim "開" for the whole session while nothing happens,
+    // and the user has to guess that pressing it again is the way out.
+    setTimeout(() => {
+      if (!gyro.active || gyro.lastOrientAt > 0) return;
+      gyro.active = false;
+      document.body.classList.remove('gyro-on');
+      const gb = document.getElementById('btn_gyro');
+      if (gb) gb.textContent = '感應器：關';
+      toast('感應器冇數據，已改用按鈕操縱');
+    }, 3000);
   };
   if (typeof DOE.requestPermission === 'function') {
     DOE.requestPermission().then((r) => {
@@ -1403,7 +1424,13 @@ function updateFlight2D(dt) {
 // mouse-drag look
 let dragging = false, lastX = 0, lastY = 0;
 function initLook(canvas) {
-  canvas.addEventListener('pointerdown', (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; canvas.setPointerCapture(e.pointerId); });
+  canvas.addEventListener('pointerdown', (e) => {
+    dragging = true; lastX = e.clientX; lastY = e.clientY;
+    // Remember where the press started, so a drag that ENDS on a marker is
+    // not mistaken for a click on it (the check in initClick reads this).
+    window.__downX = e.clientX;
+    canvas.setPointerCapture(e.pointerId);
+  });
   canvas.addEventListener('pointerup', () => { dragging = false; });
   canvas.addEventListener('pointermove', (e) => {
     if (!dragging) return;
@@ -1528,11 +1555,24 @@ function updateHud(dt) {
 
 // cursor -> ground lat/lon via ray against the terrain mesh
 function initCursorReadout(canvas) {
-  canvas.addEventListener('pointermove', (e) => {
-    const n = new THREE.Vector2((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  // The raycast is O(triangles) against a ~1.4 M triangle mesh, so it must not
+  // run once per pointer event (60-120 Hz).  It is coalesced into one raycast
+  // per animation frame instead, and skipped entirely on touch devices, where
+  // there is no hover and the readout is not shown.
+  let pending = null, queued = false;
+  const flush = () => {
+    queued = false;
+    const p = pending; pending = null;
+    if (!p) return;
+    const n = new THREE.Vector2((p.x / innerWidth) * 2 - 1, -(p.y / innerHeight) * 2 + 1);
     ray.setFromCamera(n, camera);
     const hit = ray.intersectObject(state.mesh, false)[0];
     if (hit) cursorGeo = worldToGeo(state.meta, hit.point.x, hit.point.z);
+  };
+  canvas.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'touch') return;
+    pending = {x: e.clientX, y: e.clientY};
+    if (!queued) { queued = true; requestAnimationFrame(flush); }
   });
 }
 
@@ -1656,7 +1696,18 @@ async function main() {
     console.error('water raster failed:', err);
     state.waterAnalysis = null;
     const f = document.getElementById('fatal');
-    if (f) { f.textContent = 'WARNING: water raster unavailable (' + err.message + ')'; f.style.display = 'block'; }
+    if (f) {
+      f.textContent = 'WARNING: water raster unavailable (' + err.message + ')';
+      f.style.display = 'block';
+      // The app is fully usable without the raster, so the banner must not
+      // sit over the map for the whole session.  It is dismissable and it
+      // fades out on its own after 8 s.
+      f.style.cursor = 'pointer';
+      f.title = '按一下關閉';
+      const dismiss = () => { f.style.display = 'none'; f.removeEventListener('click', dismiss); };
+      f.addEventListener('click', dismiss);
+      setTimeout(dismiss, 8000);
+    }
   }
 
   // Vector coastline + vector rivers. These are SEPARATE from the water raster:
@@ -1684,6 +1735,12 @@ async function main() {
   }
 
   state.sites = (await (await fetch(SITES_URL)).json()).sites;
+  // The panel header used to hard-code "16 sites", which silently lies as
+  // soon as a site is added or removed.
+  {
+    const hdr = document.querySelector('#sites h2 small');
+    if (hdr) hdr.textContent = state.sites.length + ' sites';
+  }
   buildMarkers(meta, state.sites);
 
   // Hong Kong comparison overlay (optional, toggled from the HUD).
@@ -1942,11 +1999,60 @@ async function main() {
       return { x: Math.round(w.x), y: alt, z: Math.round(w.z) };
     },
     setViewMode: (m) => setViewMode(m),
+    // Place the camera so that the ground point under the CENTRE of the screen
+    // is the given lat/lon.
+    //
+    // The map view links back with the point it is showing (the ground under
+    // the screen centre).  If the flight app put the CAMERA at that lat/lon
+    // instead, the user would be looking at a place ~38 km further on, and
+    // every round trip 3D -> map -> 3D would drift further from where they
+    // started.  So the arrival has to use the same convention as the link:
+    // solve for the camera position whose central ray hits the target.
+    setLookAtView: (lon, lat, alt, pitchDeg, yawDeg) => {
+      const w = geoToWorld(state.meta, lat, lon);
+      state.flyingTo = null;
+      if (viewMode === '2d') {
+        state.view2d.cx = w.x; state.view2d.cz = w.z;
+        applyOrtho();
+        return {x: Math.round(w.x), y: alt, z: Math.round(w.z)};
+      }
+      pitch = THREE.MathUtils.clamp(THREE.MathUtils.degToRad(pitchDeg), -MAXPITCH, -0.05);
+      yaw = THREE.MathUtils.degToRad(yawDeg);
+      camera.position.set(w.x, alt, w.z);
+      camera.rotation.set(pitch, yaw, 0, 'YXZ');
+      // Shifting the camera horizontally moves the look-at point by about the
+      // same amount, so a few iterations converge on the target.
+      for (let i = 0; i < 8; i++) {
+        camera.updateMatrixWorld(true);
+        const hit = groundPointUnderCentre(camera);
+        if (!hit) break;
+        const err = Math.hypot(hit.x - w.x, hit.z - w.z);
+        if (err < 2) break;
+        camera.position.x += (w.x - hit.x);
+        camera.position.z += (w.z - hit.z);
+      }
+      camera.updateMatrixWorld(true);
+      return {x: Math.round(camera.position.x), y: alt, z: Math.round(camera.position.z)};
+    },
     // The active camera changes when the view switches between 3D and 2D, so
     // expose it through a getter instead of a snapshot taken at startup.
     getCamera: () => camera,
     // Terrain elevation (real metres, not exaggerated) at a world position.
     elevAtWorld: (x, z) => elevAt(state.meta, elev_full, elevW, elevH, x, z),
+    // The ground point under the CENTRE of the screen, as {lat, lon}.
+    // This is what "where am I looking at" means to a user; the camera
+    // position is a different place (it is above and behind that point), and
+    // at the boot altitude the two are ~14 km apart.
+    lookAt: () => {
+      if (viewMode === '2d') {
+        const g2 = worldToGeo(state.meta, state.view2d.cx, state.view2d.cz);
+        return {lat: g2.lat, lon: g2.lon};
+      }
+      const hit = groundPointUnderCentre(camera);
+      if (!hit) return null;
+      const g3 = worldToGeo(state.meta, hit.x, hit.z);
+      return {lat: g3.lat, lon: g3.lon};
+    },
     toggleHK: (on) => toggleHKOverlay(on),
     viewMode: () => viewMode,
     gyroReset: () => { gyroResetDetection(); return true; },
