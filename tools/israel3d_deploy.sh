@@ -29,13 +29,16 @@ cd "$REPO"
 
 DO_PUSH=1
 TIMEOUT=300
-for arg in "$@"; do
-  case "$arg" in
-    --no-push) DO_PUSH=0 ;;
-    --timeout) shift; TIMEOUT="${1:-300}" ;;
-    *) echo "unknown option: $arg"; exit 2 ;;
+# NOTE: a `for arg in "$@"` loop plus `shift` does NOT work: the for-loop
+# expands the argument list once, so shifting inside it desynchronises the
+# two and the value of --timeout ends up being read as an unknown option.
+# A while/case loop consumes the arguments exactly once, in order.
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --no-push) DO_PUSH=0; shift ;;
+    --timeout) TIMEOUT="${2:-300}"; shift 2 ;;
+    *) echo "unknown option: $1"; exit 2 ;;
   esac
-  shift || true
 done
 
 # --- derive the public URL from the remote, do not hardcode it ------------
